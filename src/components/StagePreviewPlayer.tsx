@@ -1,0 +1,1059 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  Loader2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  RotateCcw,
+  Send,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
+import { downloadVideoMp4 } from '../lib/downloadVideo.ts';
+import type {
+  BrandSettings,
+  CharacterProfile,
+  MouthAnchor,
+  RenderJobState,
+  SceneItem,
+  VideoProject,
+  VisemeEvent,
+  VisemeState,
+} from '../types/studio.ts';
+
+interface Props {
+  project: VideoProject;
+  character: CharacterProfile;
+  secondaryCharacter?: CharacterProfile;
+  brandSettings: BrandSettings;
+  renderJob?: RenderJobState | null;
+  activeSceneIndex: number;
+  onSelectScene: (idx: number) => void;
+}
+
+interface TurnAudioSegment {
+  speaker: 'primary' | 'secondary';
+  startSec: number;
+  endSec: number;
+  textEn: string;
+  textKn: string;
+  keyword: string;
+  visemes: VisemeEvent[];
+}
+
+interface CachedSceneAudio {
+  key: string;
+  audioUrl: string;
+  durationSec: number;
+  primaryVisemes: VisemeEvent[];
+  secondaryVisemes: VisemeEvent[];
+  turns: TurnAudioSegment[];
+}
+
+interface LiveReplyState {
+  question: string;
+  replyEn: string;
+  replyKn: string;
+  keyword: string;
+  speakerName: string;
+}
+
+function getDefaultAnchor(char: CharacterProfile): MouthAnchor {
+  if (char.mouthAnchor) return char.mouthAnchor;
+  if (char.roleType === 'Friendly AI Robot' || char.isMascot) {
+    return {
+      xRatio: 0.5,
+      yRatio: 0.332,
+      wRatio: 0.145,
+      hRatio: 0.07,
+      style: 'robot',
+      skinColor: '#071B46',
+      lipColor: '#3CF2FF',
+    };
+  }
+  return {
+    xRatio: 0.503,
+    yRatio: 0.35,
+    wRatio: 0.13,
+    hRatio: 0.06,
+    style: 'human',
+    skinColor: '#D68D6D',
+    lipColor: '#B5574E',
+  };
+}
+
+const MouthOverlaySvg: React.FC<{
+  viseme: VisemeState;
+  anchor: MouthAnchor;
+  maskSuffix: string;
+}> = ({ viseme, anchor, maskSuffix }) => {
+  if (viseme === 'smile') return null;
+
+  const maskId = `liveSkinMask-${maskSuffix}`;
+  return (
+    <svg
+      viewBox="0 0 160 96"
+      style={{
+        left: `${(anchor.xRatio - anchor.wRatio / 2) * 100}%`,
+        top: `${(anchor.yRatio - anchor.hRatio / 2) * 100}%`,
+        width: `${anchor.wRatio * 100}%`,
+        height: `${anchor.hRatio * 100}%`,
+      }}
+      className="absolute pointer-events-none"
+    >
+      <defs>
+        <radialGradient id={maskId} cx="50%" cy="50%" r="50%">
+          <stop offset="50%" stopColor={anchor.skinColor} stopOpacity="0.98" />
+          <stop offset="82%" stopColor={anchor.skinColor} stopOpacity="0.7" />
+          <stop offset="100%" stopColor={anchor.skinColor} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="80" cy="48" rx="76" ry="44" fill={`url(#${maskId})`} />
+
+      {anchor.style === 'robot' ? (
+        viseme === 'closed' ? (
+          <line
+            x1="42"
+            y1="48"
+            x2="118"
+            y2="48"
+            stroke={anchor.lipColor}
+            strokeWidth="8"
+            strokeLinecap="round"
+          />
+        ) : viseme === 'round_o' ? (
+          <ellipse
+            cx="80"
+            cy="48"
+            rx="20"
+            ry="20"
+            fill="#031130"
+            stroke={anchor.lipColor}
+            strokeWidth="8"
+          />
+        ) : viseme === 'mid_e' ? (
+          <path
+            d="M 38 40 Q 80 44 122 40 Q 112 64 80 64 Q 48 64 38 40 Z"
+            fill={anchor.lipColor}
+          />
+        ) : (
+          <path
+            d="M 34 36 Q 80 42 126 36 Q 118 76 80 76 Q 42 76 34 36 Z"
+            fill={anchor.lipColor}
+          />
+        )
+      ) : viseme === 'closed' ? (
+        <>
+          <path
+            d="M 44 48 Q 80 51 116 48"
+            fill="none"
+            stroke="#6A241E"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 52 51 Q 80 55 108 51"
+            fill="none"
+            stroke={anchor.lipColor}
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            opacity="0.8"
+          />
+        </>
+      ) : viseme === 'round_o' ? (
+        <>
+          <ellipse
+            cx="80"
+            cy="50"
+            rx="18"
+            ry="18"
+            fill="#4B1514"
+            stroke={anchor.lipColor}
+            strokeWidth="5"
+          />
+          <ellipse cx="80" cy="58" rx="9" ry="5" fill="#D16B6A" opacity="0.75" />
+        </>
+      ) : viseme === 'mid_e' ? (
+        <>
+          <path
+            d="M 38 43 Q 80 49 122 43 Q 114 64 80 64 Q 46 64 38 43 Z"
+            fill="#521816"
+            stroke={anchor.lipColor}
+            strokeWidth="4"
+          />
+          <path d="M 46 45 Q 80 50 114 45 L 110 51 Q 80 54 50 51 Z" fill="#FFFFFF" />
+        </>
+      ) : (
+        <>
+          <path
+            d="M 36 39 Q 80 46 124 39 Q 116 74 80 74 Q 44 74 36 39 Z"
+            fill="#491312"
+            stroke={anchor.lipColor}
+            strokeWidth="4.5"
+          />
+          <path d="M 44 41 Q 80 47 116 41 L 112 49 Q 80 52 48 49 Z" fill="#FFFFFF" />
+          <ellipse cx="80" cy="66" rx="22" ry="7" fill="#D9726F" />
+        </>
+      )}
+    </svg>
+  );
+};
+
+export const StagePreviewPlayer: React.FC<Props> = ({
+  project,
+  character,
+  secondaryCharacter,
+  brandSettings,
+  renderJob,
+  activeSceneIndex,
+  onSelectScene,
+}) => {
+  const [viewMode, setViewMode] = useState<'interactive' | 'mp4'>('interactive');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [audioReadyCount, setAudioReadyCount] = useState(0);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const [primaryViseme, setPrimaryViseme] = useState<VisemeState>('smile');
+  const [secondaryViseme, setSecondaryViseme] = useState<VisemeState>('smile');
+  const [primaryBobPx, setPrimaryBobPx] = useState<number>(0);
+  const [secondaryBobPx, setSecondaryBobPx] = useState<number>(0);
+  const [activeTurn, setActiveTurn] = useState<TurnAudioSegment | null>(null);
+
+  // Two-Way Live Interactive Q&A State
+  const [chatInput, setChatInput] = useState('');
+  const [isReplying, setIsReplying] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [liveReply, setLiveReply] = useState<LiveReplyState | null>(null);
+
+  const timerRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioSceneKeyRef = useRef<string>('');
+  const rafRef = useRef<number | null>(null);
+  const primaryVisemesRef = useRef<VisemeEvent[]>([]);
+  const secondaryVisemesRef = useRef<VisemeEvent[]>([]);
+  const turnsRef = useRef<TurnAudioSegment[]>([]);
+  const ttsCacheRef = useRef<Map<string, CachedSceneAudio>>(new Map());
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const currentScene = project.scenes[activeSceneIndex] || project.scenes[0];
+  const hasSecondary = Boolean(project.twoWayDialogueEnabled && secondaryCharacter);
+
+  const sceneCacheKey = useCallback(
+    (scene: SceneItem) =>
+      JSON.stringify({
+        id: scene.id,
+        en: scene.narrationEn,
+        kn: scene.narrationKn,
+        turns: scene.dialogueTurns,
+        lang: project.language,
+        v1: project.voiceStyle,
+        v2: secondaryCharacter?.voiceStyle || '',
+        twoWay: hasSecondary,
+        age: project.ageGroup,
+      }),
+    [project.language, project.voiceStyle, secondaryCharacter?.voiceStyle, hasSecondary, project.ageGroup]
+  );
+
+  const fetchSceneAudio = useCallback(
+    async (scene: SceneItem): Promise<CachedSceneAudio> => {
+      const key = sceneCacheKey(scene);
+      const cached = ttsCacheRef.current.get(key);
+      if (cached) return cached;
+
+      if (hasSecondary && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
+        const res = await fetch('/api/tts/dialogue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            turns: scene.dialogueTurns,
+            language: project.language,
+            primaryVoiceStyle: project.voiceStyle,
+            secondaryVoiceStyle: secondaryCharacter.voiceStyle,
+            ageGroup: project.ageGroup,
+          }),
+        });
+        if (!res.ok) throw new Error('Dialogue TTS failed');
+        const data = (await res.json()) as {
+          audioUrl: string;
+          durationSec: number;
+          turns: TurnAudioSegment[];
+          primaryVisemes: VisemeEvent[];
+          secondaryVisemes: VisemeEvent[];
+        };
+        const record: CachedSceneAudio = {
+          key,
+          audioUrl: data.audioUrl,
+          durationSec: data.durationSec,
+          primaryVisemes: data.primaryVisemes,
+          secondaryVisemes: data.secondaryVisemes,
+          turns: data.turns,
+        };
+        ttsCacheRef.current.set(key, record);
+        return record;
+      }
+
+      const res = await fetch('/api/tts/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          narrationEn: scene.narrationEn,
+          narrationKn: scene.narrationKn,
+          language: project.language,
+          voiceStyle: project.voiceStyle,
+          ageGroup: project.ageGroup,
+        }),
+      });
+      if (!res.ok) throw new Error('TTS failed');
+      const data = (await res.json()) as {
+        audioUrl: string;
+        durationSec: number;
+        visemes: VisemeEvent[];
+      };
+      const record: CachedSceneAudio = {
+        key,
+        audioUrl: data.audioUrl,
+        durationSec: data.durationSec,
+        primaryVisemes: data.visemes,
+        secondaryVisemes: [],
+        turns: [
+          {
+            speaker: 'primary',
+            startSec: 0,
+            endSec: data.durationSec,
+            textEn: scene.narrationEn,
+            textKn: scene.narrationKn,
+            keyword: scene.subtitleKeyword,
+            visemes: data.visemes,
+          },
+        ],
+      };
+      ttsCacheRef.current.set(key, record);
+      return record;
+    },
+    [hasSecondary, project.ageGroup, project.language, project.voiceStyle, sceneCacheKey, secondaryCharacter]
+  );
+
+  // Pre-warm all scenes automatically so clicking Play immediately plays voiceover
+  useEffect(() => {
+    let cancelled = false;
+    setAudioReadyCount(0);
+
+    void (async () => {
+      let count = 0;
+      for (const scene of project.scenes) {
+        if (cancelled) return;
+        try {
+          await fetchSceneAudio(scene);
+          count += 1;
+          if (!cancelled) setAudioReadyCount(count);
+        } catch {
+          // Keep pre-warming remaining scenes
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.scenes, fetchSceneAudio]);
+
+  const stopSyncRaf = () => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  const resetMouths = () => {
+    setPrimaryViseme('smile');
+    setSecondaryViseme('smile');
+    setPrimaryBobPx(0);
+    setSecondaryBobPx(0);
+  };
+
+  const hardStopAudio = useCallback(() => {
+    stopSyncRaf();
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    loadedAudioSceneKeyRef.current = '';
+    resetMouths();
+    setActiveTurn(null);
+  }, []);
+
+  const syncLipFrame = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const t = audio.currentTime;
+
+    const pMatch = primaryVisemesRef.current.find((v) => t >= v.startSec && t <= v.endSec);
+    const sMatch = secondaryVisemesRef.current.find((v) => t >= v.startSec && t <= v.endSec);
+    const turnMatch = turnsRef.current.find((turn) => t >= turn.startSec && t <= turn.endSec) || null;
+
+    const pv = pMatch ? pMatch.viseme : 'smile';
+    const sv = sMatch ? sMatch.viseme : 'smile';
+
+    setPrimaryViseme(pv);
+    setSecondaryViseme(sv);
+    setPrimaryBobPx(pv !== 'smile' ? Math.sin(t * 11) * 2.5 : 0);
+    setSecondaryBobPx(sv !== 'smile' ? Math.sin(t * 11) * 2.5 : 0);
+    setActiveTurn(turnMatch);
+
+    if (!audio.paused && !audio.ended) {
+      rafRef.current = window.requestAnimationFrame(syncLipFrame);
+    }
+  }, []);
+
+  // Playback controller supporting instant Play, true Pause/Resume, and automatic scene advance
+  useEffect(() => {
+    if (viewMode !== 'interactive') return;
+
+    if (!isPlaying) {
+      stopSyncRaf();
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      resetMouths();
+      return;
+    }
+
+    if (!currentScene) return;
+    let cancelled = false;
+    setLiveReply(null);
+
+    const advanceToNext = () => {
+      if (cancelled) return;
+      loadedAudioSceneKeyRef.current = '';
+      if (activeSceneIndex + 1 < project.scenes.length) {
+        onSelectScene(activeSceneIndex + 1);
+      } else {
+        setIsPlaying(false);
+        setActiveTurn(null);
+      }
+    };
+
+    const targetKey = sceneCacheKey(currentScene);
+
+    // Resume exact paused timestamp if same scene is already loaded
+    if (
+      audioRef.current &&
+      loadedAudioSceneKeyRef.current === targetKey &&
+      !audioRef.current.ended
+    ) {
+      audioRef.current.muted = !voiceEnabled;
+      audioRef.current
+        .play()
+        .then(() => {
+          rafRef.current = window.requestAnimationFrame(syncLipFrame);
+        })
+        .catch(() => {});
+      return;
+    }
+
+    // Otherwise load & play current scene
+    hardStopAudio();
+
+    const startSceneSpeech = async () => {
+      try {
+        const data = await fetchSceneAudio(currentScene);
+        if (cancelled) return;
+
+        primaryVisemesRef.current = data.primaryVisemes;
+        secondaryVisemesRef.current = data.secondaryVisemes;
+        turnsRef.current = data.turns;
+
+        const audio = new Audio(data.audioUrl);
+        audio.muted = !voiceEnabled;
+        audioRef.current = audio;
+        loadedAudioSceneKeyRef.current = targetKey;
+
+        audio.onplay = () => {
+          stopSyncRaf();
+          rafRef.current = window.requestAnimationFrame(syncLipFrame);
+        };
+        audio.onended = () => {
+          stopSyncRaf();
+          resetMouths();
+          timerRef.current = window.setTimeout(advanceToNext, 350);
+        };
+        audio.onerror = () => {
+          timerRef.current = window.setTimeout(
+            advanceToNext,
+            Math.max(2500, currentScene.durationSec * 1000)
+          );
+        };
+
+        await audio.play();
+      } catch {
+        if (cancelled) return;
+        timerRef.current = window.setTimeout(
+          advanceToNext,
+          Math.max(2500, currentScene.durationSec * 1000)
+        );
+      }
+    };
+
+    void startSceneSpeech();
+
+    return () => {
+      cancelled = true;
+      stopSyncRaf();
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [
+    isPlaying,
+    viewMode,
+    activeSceneIndex,
+    currentScene,
+    project.scenes.length,
+    fetchSceneAudio,
+    sceneCacheKey,
+    hardStopAudio,
+    syncLipFrame,
+    onSelectScene,
+  ]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.muted = !voiceEnabled;
+    }
+    if (videoRef.current) {
+      videoRef.current.muted = !voiceEnabled;
+    }
+  }, [voiceEnabled]);
+
+  useEffect(() => {
+    return () => {
+      hardStopAudio();
+    };
+  }, [hardStopAudio]);
+
+  // Live Two-Way Communication: User sends text or voice -> Character speaks reply with lip-sync
+  const sendTwoWayMessage = async (rawMessage: string) => {
+    const clean = rawMessage.trim();
+    if (!clean || isReplying) return;
+
+    setIsPlaying(false);
+    hardStopAudio();
+    setViewMode('interactive');
+    setIsReplying(true);
+    setChatInput('');
+
+    try {
+      const res = await fetch('/api/interact/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: clean,
+          topic: project.topic,
+          characterName: character.name,
+          ageGroup: project.ageGroup,
+          language: project.language,
+          voiceStyle: project.voiceStyle,
+        }),
+      });
+      if (!res.ok) throw new Error('Unable to generate character reply.');
+      const data = (await res.json()) as {
+        replyEn: string;
+        replyKn: string;
+        keyword: string;
+        audioUrl: string;
+        durationSec: number;
+        visemes: VisemeEvent[];
+      };
+
+      setLiveReply({
+        question: clean,
+        replyEn: data.replyEn,
+        replyKn: data.replyKn,
+        keyword: data.keyword,
+        speakerName: character.name,
+      });
+
+      primaryVisemesRef.current = data.visemes;
+      secondaryVisemesRef.current = [];
+      turnsRef.current = [
+        {
+          speaker: 'primary',
+          startSec: 0,
+          endSec: data.durationSec,
+          textEn: data.replyEn,
+          textKn: data.replyKn,
+          keyword: data.keyword,
+          visemes: data.visemes,
+        },
+      ];
+
+      const audio = new Audio(data.audioUrl);
+      audio.muted = !voiceEnabled;
+      audioRef.current = audio;
+      loadedAudioSceneKeyRef.current = `live_${Date.now()}`;
+
+      audio.onplay = () => {
+        stopSyncRaf();
+        rafRef.current = window.requestAnimationFrame(syncLipFrame);
+      };
+      audio.onended = () => {
+        stopSyncRaf();
+        resetMouths();
+      };
+      await audio.play();
+    } catch {
+      // Non-blocking error
+    } finally {
+      setIsReplying(false);
+    }
+  };
+
+  const handleToggleMic = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setChatInput('Why is this important in real life?');
+      return;
+    }
+
+    if (isListening) {
+      setIsListening(false);
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = project.language === 'Kannada' ? 'kn-IN' : 'en-IN';
+    rec.interimResults = false;
+    setIsListening(true);
+
+    rec.onresult = (ev) => {
+      const spoken = ev.results?.[0]?.[0]?.transcript || '';
+      setIsListening(false);
+      if (spoken.trim()) {
+        void sendTwoWayMessage(spoken);
+      }
+    };
+    rec.onerror = () => setIsListening(false);
+    rec.onend = () => setIsListening(false);
+    rec.start();
+  };
+
+  const handleTogglePlay = () => {
+    if (viewMode === 'mp4' && videoRef.current) {
+      if (videoRef.current.paused) {
+        void videoRef.current.play();
+        setIsPlaying(true);
+      } else {
+        videoRef.current.pause();
+        setIsPlaying(false);
+      }
+      return;
+    }
+    setIsPlaying((prev) => !prev);
+  };
+
+  const stageAspectClass =
+    project.aspectRatio === '9:16'
+      ? 'aspect-[9/16] max-h-[520px] mx-auto'
+      : project.aspectRatio === '1:1'
+        ? 'aspect-square max-h-[480px] mx-auto'
+        : 'aspect-video w-full';
+
+  const watermarkPosClass =
+    project.watermarkPosition === 'Top-left'
+      ? 'top-3 left-3'
+      : project.watermarkPosition === 'Bottom-left'
+        ? 'bottom-28 left-3'
+        : project.watermarkPosition === 'Bottom-right'
+          ? 'bottom-28 right-3'
+          : 'top-3 right-3';
+
+  const mouthAnchorPrimary = getDefaultAnchor(character);
+  const mouthAnchorSecondary = secondaryCharacter ? getDefaultAnchor(secondaryCharacter) : null;
+
+  const activeSpeakerName = liveReply
+    ? liveReply.speakerName
+    : activeTurn?.speaker === 'secondary' && secondaryCharacter
+      ? secondaryCharacter.name
+      : character.name;
+
+  const subtitleEn = liveReply
+    ? liveReply.replyEn
+    : activeTurn?.textEn || currentScene?.narrationEn || '';
+
+  const subtitleKn = liveReply
+    ? liveReply.replyKn
+    : activeTurn?.textKn || currentScene?.narrationKn || '';
+
+  const subtitleKeyword = liveReply
+    ? liveReply.keyword
+    : activeTurn?.keyword || currentScene?.subtitleKeyword || 'LEARN';
+
+  const allVoiceReady = audioReadyCount >= project.scenes.length && project.scenes.length > 0;
+  const mp4Ready = renderJob?.status === 'Completed' && Boolean(renderJob.mp4Url);
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      {/* Stage Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-[#F5FAFD]">
+        <div className="flex items-center gap-2 text-xs text-slate-600 tabular-nums">
+          <span className="font-semibold text-[#071B4D]">{project.aspectRatio}</span>
+          <span aria-hidden="true">·</span>
+          <span>{project.resolution}</span>
+          <span aria-hidden="true">·</span>
+          <span>{hasSecondary ? 'Two-Way Lip-Sync' : 'Voice + Lip-Sync'}</span>
+          <span aria-hidden="true">·</span>
+          {mp4Ready ? (
+            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Video & Voice Ready
+            </span>
+          ) : renderJob && renderJob.status !== 'Failed' ? (
+            <span className="inline-flex items-center gap-1 font-medium text-[#20C5D8]">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Preparing MP4 ({renderJob.progress}%)
+            </span>
+          ) : allVoiceReady ? (
+            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Voiceover Ready
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-slate-500">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Pre-loading Voice ({audioReadyCount}/{project.scenes.length})
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setViewMode('interactive')}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              viewMode === 'interactive'
+                ? 'bg-white text-[#071B4D] shadow-xs'
+                : 'text-slate-600 hover:text-[#071B4D]'
+            }`}
+          >
+            Interactive Stage
+          </button>
+          <button
+            type="button"
+            disabled={!renderJob?.mp4Url}
+            onClick={() => {
+              setIsPlaying(false);
+              hardStopAudio();
+              setViewMode('mp4');
+            }}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              viewMode === 'mp4'
+                ? 'bg-white text-[#071B4D] shadow-xs'
+                : 'text-slate-600 hover:text-[#071B4D] disabled:opacity-40'
+            }`}
+          >
+            Rendered MP4 {mp4Ready ? '(Ready)' : ''}
+          </button>
+        </div>
+      </div>
+
+      {/* Viewport */}
+      <div className="p-4 bg-[#071B4D]">
+        {viewMode === 'mp4' && renderJob?.mp4Url ? (
+          <div className={`${stageAspectClass} bg-black rounded-lg overflow-hidden flex items-center justify-center`}>
+            <video
+              ref={videoRef}
+              key={renderJob.mp4Url + renderJob.updatedAt}
+              src={renderJob.mp4Url}
+              controls
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              className="w-full h-full object-contain"
+            />
+          </div>
+        ) : (
+          <div
+            className={`${stageAspectClass} relative rounded-lg overflow-hidden border border-white/15 bg-[#0B245C] select-none`}
+          >
+            {currentScene && (
+              <>
+                <img
+                  src={currentScene.environmentImage}
+                  alt={currentScene.title}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#071B4D]/92 via-[#071B4D]/25 to-[#071B4D]/65" />
+
+                {/* Top Scene Info */}
+                <div className="absolute top-0 inset-x-0 px-4 py-2.5 flex items-center justify-between text-white">
+                  <div>
+                    <p className="text-[11px] font-medium text-[#25B9E6]">
+                      {liveReply
+                        ? `Live Two-Way Reply · "${liveReply.question.slice(0, 42)}"`
+                        : `Scene ${currentScene.order} of ${project.scenes.length} · ${currentScene.sectionType}`}
+                    </p>
+                    <p className="text-xs font-semibold truncate max-w-[260px] sm:max-w-md">
+                      {currentScene.title}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Watermark */}
+                {project.watermarkEnabled && (
+                  <div
+                    className={`absolute ${watermarkPosClass} bg-white/90 rounded-md px-2 py-1 pointer-events-none`}
+                  >
+                    <img
+                      src={NATTON_BRAND_LOGO_URL}
+                      alt="Watermark"
+                      referrerPolicy="no-referrer"
+                      className="h-5 w-auto object-contain"
+                    />
+                  </div>
+                )}
+
+                {/* Primary Character with Live Lip-Sync */}
+                <div
+                  style={{ transform: `translateY(${primaryBobPx}px)` }}
+                  className={`absolute ${
+                    hasSecondary
+                      ? project.aspectRatio === '9:16'
+                        ? 'left-3 bottom-32 w-28 h-28'
+                        : 'left-4 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                      : project.aspectRatio === '9:16'
+                        ? 'left-1/2 -translate-x-1/2 bottom-36 w-40 h-40'
+                        : 'left-5 bottom-28 w-32 h-32 sm:w-40 sm:h-40'
+                  } rounded-xl overflow-hidden border-2 ${
+                    activeTurn?.speaker === 'secondary' && !liveReply
+                      ? 'border-white/40 opacity-90'
+                      : 'border-[#25B9E6] ring-2 ring-[#25B9E6]/40'
+                  } bg-white shadow-md transition-all duration-75`}
+                >
+                  <img
+                    src={character.referenceImage}
+                    alt={character.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <MouthOverlaySvg
+                    viseme={primaryViseme}
+                    anchor={mouthAnchorPrimary}
+                    maskSuffix={`p-${character.id}`}
+                  />
+                </div>
+
+                {/* Secondary Co-Host Character with Two-Way Live Lip-Sync */}
+                {hasSecondary && secondaryCharacter && mouthAnchorSecondary && (
+                  <div
+                    style={{ transform: `translateY(${secondaryBobPx}px)` }}
+                    className={`absolute ${
+                      project.aspectRatio === '9:16'
+                        ? 'right-3 bottom-32 w-28 h-28'
+                        : 'right-4 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                    } rounded-xl overflow-hidden border-2 ${
+                      activeTurn?.speaker === 'secondary' && !liveReply
+                        ? 'border-[#F47B32] ring-2 ring-[#F47B32]/40'
+                        : 'border-white/40 opacity-90'
+                    } bg-white shadow-md transition-all duration-75`}
+                  >
+                    <img
+                      src={secondaryCharacter.referenceImage}
+                      alt={secondaryCharacter.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <MouthOverlaySvg
+                      viseme={secondaryViseme}
+                      anchor={mouthAnchorSecondary}
+                      maskSuffix={`s-${secondaryCharacter.id}`}
+                    />
+                  </div>
+                )}
+
+                {/* Branded Subtitle Area */}
+                <div className="absolute bottom-0 inset-x-0 bg-[#071B4D]/95 border-t-2 border-[#25B9E6] px-4 py-3">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[11px] font-bold tracking-wide text-[#F47B32]">
+                      {subtitleKeyword}
+                    </span>
+                    <span className="text-[11px] text-[#20C5D8]">·</span>
+                    <span className="text-[11px] font-semibold text-white">{activeSpeakerName}</span>
+                  </div>
+                  {project.language !== 'Kannada' && (
+                    <p className="text-sm sm:text-base font-semibold text-white leading-snug">
+                      {subtitleEn}
+                    </p>
+                  )}
+                  {project.language !== 'English' && subtitleKn && (
+                    <p className="text-xs sm:text-sm font-medium text-[#25B9E6] mt-1 leading-snug">
+                      {subtitleKn}
+                    </p>
+                  )}
+                  {currentScene.sectionType === 'Call to Action' && !liveReply && brandSettings.contactInfo && (
+                    <p className="text-[11px] font-medium text-[#20C5D8] mt-1.5">
+                      {[brandSettings.website, brandSettings.socialHandle, brandSettings.contactInfo]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Stage Playback & Export Controls */}
+      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] transition-colors whitespace-nowrap shrink-0"
+          >
+            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {isPlaying ? 'Pause' : 'Play Voice & Lip-Sync'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              hardStopAudio();
+              setLiveReply(null);
+              onSelectScene(0);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Restart
+          </button>
+          <button
+            type="button"
+            onClick={() => setVoiceEnabled((v) => !v)}
+            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            {voiceEnabled ? 'Voice On' : 'Muted'}
+          </button>
+        </div>
+
+        {mp4Ready && renderJob?.mp4Url && (
+          <button
+            type="button"
+            disabled={isDownloading}
+            onClick={() => {
+              setIsDownloading(true);
+              void downloadVideoMp4(renderJob.mp4Url!, renderJob.outputFileName).finally(() =>
+                setIsDownloading(false)
+              );
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          >
+            {isDownloading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {isDownloading
+              ? 'Downloading MP4...'
+              : `Download MP4 (${renderJob.fileSizeBytes ? `${Math.round(renderJob.fileSizeBytes / 1024)} KB` : 'Ready'})`}
+          </button>
+        )}
+      </div>
+
+      {/* Live Two-Way Communication Bar */}
+      <div className="px-4 py-3 bg-[#F5FAFD] border-t border-slate-200 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#071B4D]">
+            <MessageCircle className="w-3.5 h-3.5 text-[#25B9E6]" />
+            Two-Way Interactive Talk with {character.name.split('(')[0].trim()}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {['Why does this work?', 'Give a fun quiz!', 'Show a real example'].map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={isReplying}
+                onClick={() => void sendTwoWayMessage(prompt)}
+                className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 bg-white text-[#071B4D] hover:border-[#25B9E6] transition-colors"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendTwoWayMessage(chatInput);
+          }}
+          className="flex items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={handleToggleMic}
+            title="Speak a question using microphone"
+            className={`p-2 rounded-lg border transition-colors shrink-0 ${
+              isListening
+                ? 'bg-[#F47B32] border-[#F47B32] text-white animate-pulse'
+                : 'bg-white border-slate-200 text-[#071B4D] hover:border-[#25B9E6]'
+            }`}
+          >
+            {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+          <input
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder={`Ask ${character.name.split('(')[0].trim()} a question and hear a lip-synced answer...`}
+            className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+          />
+          <button
+            type="submit"
+            disabled={isReplying || !chatInput.trim()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            {isReplying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+            Talk
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

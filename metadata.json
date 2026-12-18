@@ -1,0 +1,6 @@
+{
+  "name": "NATTON SkillX Junior AI Video Studio",
+  "description": "Educational AI video creation studio for NATTON SkillX Junior with character consistency, bilingual English and Kannada narration, course mode, and FFmpeg MP4 rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1532 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  Archive,
+  BookOpen,
+  Copy,
+  Download,
+  Edit3,
+  Film,
+  FolderKanban,
+  Layers,
+  LayoutDashboard,
+  LayoutTemplate,
+  LogIn,
+  LogOut,
+  Menu,
+  Play,
+  Plus,
+  Settings,
+  Sparkles,
+  Trash2,
+  Users,
+  Video,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { AdminAndEnginesView } from './components/AdminAndEnginesView.tsx';
+import { CharacterStudioView } from './components/CharacterStudioView.tsx';
+import { CoursesAndTemplatesView } from './components/CoursesAndTemplatesView.tsx';
+import { TimelineEditorView } from './components/TimelineEditorView.tsx';
+import {
+  DEFAULT_BRAND_SETTINGS,
+  DEFAULT_CHARACTERS,
+  DEFAULT_PROVIDERS,
+  MUSIC_LIBRARY,
+  NATTON_BRAND_LOGO_URL,
+  VIDEO_TEMPLATES,
+  VOICE_LIBRARY,
+} from './data/studioDefaults.ts';
+import {
+  auth,
+  BOOTSTRAP_ADMIN_EMAIL,
+  signInWithGoogle,
+  signOutStudio,
+} from './lib/firebase.ts';
+import { downloadVideoMp4 } from './lib/downloadVideo.ts';
+import {
+  deleteProjectFromFirestore,
+  fetchUserCharacters,
+  fetchUserCourses,
+  fetchUserProjects,
+  saveBrandSettingsToFirestore,
+  saveCharacterToFirestore,
+  saveCourseToFirestore,
+  saveProjectToFirestore,
+  saveProviderToFirestore,
+  updateProjectStatusInFirestore,
+} from './lib/studioStore.ts';
+import type {
+  AgeGroup,
+  AspectRatio,
+  BrandSettings,
+  CharacterProfile,
+  CourseSeries,
+  HardwareCapabilities,
+  RenderJobState,
+  SceneItem,
+  VideoLanguage,
+  VideoProject,
+  VideoProviderConfig,
+  VideoResolution,
+  VideoTemplate,
+  VoiceStyle,
+} from './types/studio.ts';
+
+type NavTab =
+  | 'dashboard'
+  | 'create'
+  | 'characters'
+  | 'timeline'
+  | 'courses'
+  | 'templates'
+  | 'media'
+  | 'queue'
+  | 'admin';
+
+const DURATION_PRESETS = [
+  { label: '15 sec', sec: 15 },
+  { label: '30 sec', sec: 30 },
+  { label: '45 sec', sec: 45 },
+  { label: '60 sec', sec: 60 },
+  { label: '90 sec', sec: 90 },
+  { label: '2 min', sec: 120 },
+  { label: '3 min', sec: 180 },
+  { label: '5 min', sec: 300 },
+  { label: '10 min', sec: 600 },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Auth state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  // Studio Domain State
+  const [characters, setCharacters] = useState<CharacterProfile[]>(DEFAULT_CHARACTERS);
+  const [projects, setProjects] = useState<VideoProject[]>([]);
+  const [courses, setCourses] = useState<CourseSeries[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
+  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
+
+  // Render Jobs & System Hardware
+  const [jobs, setJobs] = useState<RenderJobState[]>([]);
+  const [capabilities, setCapabilities] = useState<HardwareCapabilities | null>(null);
+  const [providers, setProviders] = useState<VideoProviderConfig[]>(DEFAULT_PROVIDERS);
+  const [brandSettings, setBrandSettings] = useState<BrandSettings>(DEFAULT_BRAND_SETTINGS);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isRegeneratingScene, setIsRegeneratingScene] = useState<number | null>(null);
+  const [studioMessage, setStudioMessage] = useState<string>('');
+
+  // Create Video Form State
+  const [topic, setTopic] = useState('What is Artificial Intelligence?');
+  const [projectName, setProjectName] = useState('What is Artificial Intelligence');
+  const [ageGroup, setAgeGroup] = useState<AgeGroup>('7-9');
+  const [language, setLanguage] = useState<VideoLanguage>('English');
+  const [durationSec, setDurationSec] = useState<number>(30);
+  const [customDurationMode, setCustomDurationMode] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
+  const [resolution, setResolution] = useState<VideoResolution>('720p');
+  const [fps, setFps] = useState<number>(24);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string>(DEFAULT_CHARACTERS[0].id);
+  const [secondaryCharacterId, setSecondaryCharacterId] = useState<string>(DEFAULT_CHARACTERS[1].id);
+  const [twoWayDialogueEnabled, setTwoWayDialogueEnabled] = useState<boolean>(true);
+  const [voiceStyle, setVoiceStyle] = useState<VoiceStyle>('Friendly Robot');
+  const [templateId, setTemplateId] = useState<string>('tpl-what-is-ai');
+  const [autoTopic, setAutoTopic] = useState('What is AI?');
+
+  const isAdminUser = Boolean(
+    user?.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+  );
+
+  // Load initial hardware capabilities + starter script project from backend
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [capRes, jobsRes, scriptRes] = await Promise.all([
+          fetch('/api/system/capabilities'),
+          fetch('/api/jobs'),
+          fetch('/api/scripts/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              topic: 'What is Artificial Intelligence?',
+              projectName: 'What is Artificial Intelligence',
+              ageGroup: '7-9',
+              language: 'English',
+              durationSec: 30,
+              aspectRatio: '9:16',
+              character: DEFAULT_CHARACTERS[0],
+              secondaryCharacter: DEFAULT_CHARACTERS[1],
+              twoWayDialogueEnabled: true,
+              templateId: 'tpl-what-is-ai',
+            }),
+          }),
+        ]);
+
+        if (capRes.ok) {
+          setCapabilities((await capRes.json()) as HardwareCapabilities);
+        }
+        let existingJobs: RenderJobState[] = [];
+        if (jobsRes.ok) {
+          const data = (await jobsRes.json()) as { jobs: RenderJobState[] };
+          existingJobs = data.jobs || [];
+          setJobs(existingJobs);
+        }
+        if (scriptRes.ok) {
+          const sc = (await scriptRes.json()) as {
+            scenes: SceneItem[];
+            outputFileName: string;
+          };
+          const now = new Date().toISOString();
+          const starter: VideoProject = {
+            id: 'proj-starter-ai',
+            name: 'What is Artificial Intelligence',
+            topic: 'What is Artificial Intelligence?',
+            ageGroup: '7-9',
+            language: 'English',
+            durationSec: 30,
+            aspectRatio: '9:16',
+            resolution: '720p',
+            fps: 24,
+            characterId: DEFAULT_CHARACTERS[0].id,
+            secondaryCharacterId: DEFAULT_CHARACTERS[1].id,
+            twoWayDialogueEnabled: true,
+            voiceStyle: 'Friendly Robot',
+            templateId: 'tpl-what-is-ai',
+            status: 'Queued',
+            watermarkEnabled: true,
+            watermarkPosition: 'Top-right',
+            introEnabled: true,
+            outroEnabled: true,
+            musicTrackId: MUSIC_LIBRARY[0].id,
+            selectedThumbnailIndex: 0,
+            outputFileName: sc.outputFileName,
+            scenes: sc.scenes,
+            ownerId: 'local',
+            createdAt: now,
+            updatedAt: now,
+          };
+
+          const existingStarterJob = existingJobs.find((j) => j.projectId === starter.id);
+          if (existingStarterJob) {
+            starter.renderJobId = existingStarterJob.jobId;
+            starter.status = existingStarterJob.status;
+          } else {
+            // Auto-render starter project in background so the video is ready automatically
+            const autoJobRes = await fetch('/api/jobs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                project: starter,
+                character: DEFAULT_CHARACTERS[0],
+                secondaryCharacter: DEFAULT_CHARACTERS[1],
+                brandSettings: DEFAULT_BRAND_SETTINGS,
+              }),
+            });
+            if (autoJobRes.ok) {
+              const autoJob = (await autoJobRes.json()) as RenderJobState;
+              starter.renderJobId = autoJob.jobId;
+              setJobs((prev) => [autoJob, ...prev]);
+            }
+          }
+
+          setProjects((prev) => (prev.length === 0 ? [starter] : prev));
+          setActiveProjectId((prev) => prev || starter.id);
+        }
+      } catch {
+        // Non-blocking initial load
+      }
+    })();
+  }, []);
+
+  // Firebase Auth listener + load persisted Firestore studio records
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        try {
+          const [remoteChars, remoteProjects, remoteCourses] = await Promise.all([
+            fetchUserCharacters(nextUser.uid),
+            fetchUserProjects(nextUser.uid),
+            fetchUserCourses(nextUser.uid),
+          ]);
+          if (remoteChars.length > 0) {
+            setCharacters((prev) => {
+              const merged = [...DEFAULT_CHARACTERS];
+              for (const rc of remoteChars) {
+                const idx = merged.findIndex((c) => c.id === rc.id);
+                if (idx >= 0) merged[idx] = rc;
+                else merged.push(rc);
+              }
+              for (const lc of prev) {
+                if (!merged.some((m) => m.id === lc.id)) merged.push(lc);
+              }
+              return merged;
+            });
+          }
+          if (remoteProjects.length > 0) {
+            setProjects(remoteProjects);
+            setActiveProjectId(remoteProjects[0].id);
+          }
+          if (remoteCourses.length > 0) {
+            setCourses(remoteCourses);
+          }
+        } catch {
+          // Keep current session projects if Firestore fetch errors
+        }
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Poll active rendering jobs
+  useEffect(() => {
+    const activeJobs = jobs.filter(
+      (j) => j.status !== 'Completed' && j.status !== 'Failed'
+    );
+    if (activeJobs.length === 0) return;
+
+    const interval = window.setInterval(async () => {
+      try {
+        const res = await fetch('/api/jobs');
+        if (!res.ok) return;
+        const data = (await res.json()) as { jobs: RenderJobState[] };
+        setJobs(data.jobs);
+
+        // Sync completed/failed status onto matching project
+        setProjects((prev) =>
+          prev.map((p) => {
+            const match = data.jobs.find((j) => j.jobId === p.renderJobId);
+            if (!match) return p;
+            if (match.status !== p.status) {
+              if (user && p.ownerId === user.uid) {
+                void updateProjectStatusInFirestore(
+                  p.id,
+                  match.status,
+                  match.outputFileName,
+                  match.jobId
+                ).catch(() => {});
+              }
+              return {
+                ...p,
+                status: match.status,
+                qualityReport: match.qualityReport || p.qualityReport,
+                updatedAt: new Date().toISOString(),
+              };
+            }
+            return p;
+          })
+        );
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 900);
+
+    return () => window.clearInterval(interval);
+  }, [jobs, user]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || projects[0] || null,
+    [projects, activeProjectId]
+  );
+
+  const activeCharacter = useMemo(() => {
+    const charId = activeProject?.characterId || selectedCharacterId;
+    return characters.find((c) => c.id === charId) || characters[0];
+  }, [characters, activeProject, selectedCharacterId]);
+
+  const activeSecondaryCharacter = useMemo(() => {
+    const secId = activeProject?.secondaryCharacterId || secondaryCharacterId;
+    return characters.find((c) => c.id === secId && c.id !== activeCharacter.id) || characters.find((c) => c.id !== activeCharacter.id);
+  }, [characters, activeProject, secondaryCharacterId, activeCharacter.id]);
+
+  const activeJob = useMemo(() => {
+    if (!activeProject?.renderJobId) return null;
+    return jobs.find((j) => j.jobId === activeProject.renderJobId) || null;
+  }, [jobs, activeProject]);
+
+  // Dashboard Metrics
+  const stats = useMemo(() => {
+    const completed = projects.filter((p) => p.status === 'Completed').length;
+    const processing = jobs.filter(
+      (j) => j.status !== 'Completed' && j.status !== 'Failed'
+    ).length;
+    const failed = jobs.filter((j) => j.status === 'Failed').length;
+    const totalBytes = jobs.reduce((acc, j) => acc + (j.fileSizeBytes || 0), 0);
+    return {
+      totalProjects: projects.length,
+      videosGenerated: jobs.filter((j) => j.status === 'Completed').length,
+      charactersCount: characters.length,
+      completedVideos: completed,
+      processingQueue: processing,
+      failedGenerations: failed,
+      storageUsedLabel:
+        totalBytes > 1024 * 1024
+          ? `${(totalBytes / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.round(totalBytes / 1024)} KB`,
+    };
+  }, [projects, jobs, characters]);
+
+  async function buildAndRenderProject(params: {
+    pName: string;
+    pTopic: string;
+    pAge: AgeGroup;
+    pLang: VideoLanguage;
+    pDur: number;
+    pRatio: AspectRatio;
+    pRes: VideoResolution;
+    pFps: number;
+    pCharId: string;
+    pSecondaryCharId?: string;
+    pTwoWay?: boolean;
+    pVoice: VoiceStyle;
+    pTemplateId: string;
+    courseId?: string;
+    seriesName?: string;
+    episodeNumber?: number;
+    startRender?: boolean;
+    navigateToTimeline?: boolean;
+  }): Promise<VideoProject | null> {
+    const char = characters.find((c) => c.id === params.pCharId) || characters[0];
+    const secChar =
+      characters.find((c) => c.id === (params.pSecondaryCharId || secondaryCharacterId) && c.id !== char.id) ||
+      characters.find((c) => c.id !== char.id) ||
+      characters[1];
+    const twoWay = params.pTwoWay !== undefined ? params.pTwoWay : twoWayDialogueEnabled;
+    setIsGenerating(true);
+    setStudioMessage('');
+
+    try {
+      const scriptRes = await fetch('/api/scripts/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: params.pTopic,
+          projectName: params.pName,
+          ageGroup: params.pAge,
+          language: params.pLang,
+          durationSec: params.pDur,
+          aspectRatio: params.pRatio,
+          character: char,
+          secondaryCharacter: secChar,
+          twoWayDialogueEnabled: twoWay,
+          templateId: params.pTemplateId,
+          episodeNumber: params.episodeNumber,
+        }),
+      });
+      if (!scriptRes.ok) throw new Error('Script generation failed.');
+      const scriptData = (await scriptRes.json()) as {
+        scenes: SceneItem[];
+        outputFileName: string;
+      };
+
+      const now = new Date().toISOString();
+      const projId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const newProject: VideoProject = {
+        id: projId,
+        name: params.pName || params.pTopic.slice(0, 60),
+        topic: params.pTopic,
+        ageGroup: params.pAge,
+        language: params.pLang,
+        durationSec: params.pDur,
+        aspectRatio: params.pRatio,
+        resolution: params.pRes,
+        fps: params.pFps,
+        characterId: char.id,
+        secondaryCharacterId: secChar?.id,
+        twoWayDialogueEnabled: twoWay,
+        voiceStyle: params.pVoice,
+        templateId: params.pTemplateId,
+        status: params.startRender ? 'Queued' : 'Preparing',
+        courseId: params.courseId,
+        seriesName: params.seriesName,
+        episodeNumber: params.episodeNumber,
+        watermarkEnabled: brandSettings.defaultWatermark,
+        watermarkPosition: brandSettings.defaultWatermarkPosition,
+        introEnabled: true,
+        outroEnabled: true,
+        musicTrackId: MUSIC_LIBRARY[0].id,
+        selectedThumbnailIndex: 0,
+        outputFileName: scriptData.outputFileName,
+        scenes: scriptData.scenes,
+        ownerId: user?.uid || 'local',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (params.startRender !== false) {
+        const jobRes = await fetch('/api/jobs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            project: newProject,
+            character: char,
+            secondaryCharacter: twoWay ? secChar : undefined,
+            brandSettings,
+          }),
+        });
+        if (jobRes.ok) {
+          const job = (await jobRes.json()) as RenderJobState;
+          newProject.renderJobId = job.jobId;
+          setJobs((prev) => [job, ...prev]);
+        }
+      }
+
+      setProjects((prev) => [newProject, ...prev]);
+      setActiveProjectId(newProject.id);
+      setActiveSceneIndex(0);
+
+      if (user) {
+        void saveProjectToFirestore(newProject, user.uid).catch(() => {});
+      }
+
+      if (params.navigateToTimeline !== false) {
+        setActiveTab('timeline');
+      }
+      setStudioMessage(
+        `Project "${newProject.name}" queued with ${newProject.scenes.length} consistent scenes.`
+      );
+      return newProject;
+    } catch (err) {
+      setStudioMessage(err instanceof Error ? err.message : 'Unable to create project.');
+      return null;
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
+  const handleGenerateVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await buildAndRenderProject({
+      pName: projectName.trim() || topic.trim(),
+      pTopic: topic.trim() || 'What is Artificial Intelligence?',
+      pAge: ageGroup,
+      pLang: language,
+      pDur: durationSec,
+      pRatio: aspectRatio,
+      pRes: resolution,
+      pFps: fps,
+      pCharId: selectedCharacterId,
+      pSecondaryCharId: secondaryCharacterId,
+      pTwoWay: twoWayDialogueEnabled,
+      pVoice: voiceStyle,
+      pTemplateId: templateId,
+      startRender: true,
+    });
+  };
+
+  const handleAutoCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTopic = autoTopic.trim() || 'What is AI?';
+    const isCode = /\b(code|coding|python|robot)\b/i.test(cleanTopic);
+    const chosenChar = isCode ? DEFAULT_CHARACTERS[1] : DEFAULT_CHARACTERS[0];
+    const coChar = isCode ? DEFAULT_CHARACTERS[0] : DEFAULT_CHARACTERS[1];
+    await buildAndRenderProject({
+      pName: cleanTopic,
+      pTopic: cleanTopic,
+      pAge: '7-9',
+      pLang: 'English',
+      pDur: 30,
+      pRatio: '16:9',
+      pRes: '720p',
+      pFps: 24,
+      pCharId: chosenChar.id,
+      pSecondaryCharId: coChar.id,
+      pTwoWay: true,
+      pVoice: chosenChar.voiceStyle,
+      pTemplateId: isCode ? 'tpl-coding-basics' : 'tpl-what-is-ai',
+      startRender: true,
+    });
+  };
+
+  const handleRenderActiveProject = async () => {
+    if (!activeProject) return;
+    const char = characters.find((c) => c.id === activeProject.characterId) || characters[0];
+    const secChar = activeProject.twoWayDialogueEnabled
+      ? characters.find((c) => c.id === activeProject.secondaryCharacterId)
+      : undefined;
+    setStudioMessage('');
+    try {
+      const res = await fetch('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project: activeProject,
+          character: char,
+          secondaryCharacter: secChar,
+          brandSettings,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to start FFmpeg render.');
+      const job = (await res.json()) as RenderJobState;
+      setJobs((prev) => [job, ...prev]);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProject.id
+            ? { ...p, renderJobId: job.jobId, status: job.status }
+            : p
+        )
+      );
+      setStudioMessage(`Rendering "${activeProject.name}" into MP4...`);
+    } catch (err) {
+      setStudioMessage(err instanceof Error ? err.message : 'Render error.');
+    }
+  };
+
+  const handleRegenerateSingleScene = async (sceneIdx: number) => {
+    if (!activeProject) return;
+    const scene = activeProject.scenes[sceneIdx];
+    if (!scene) return;
+    if (!activeProject.renderJobId) {
+      await handleRenderActiveProject();
+      return;
+    }
+    setIsRegeneratingScene(sceneIdx);
+    try {
+      const res = await fetch(
+        `/api/jobs/${activeProject.renderJobId}/scenes/${sceneIdx}/regenerate`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scene }),
+        }
+      );
+      if (!res.ok) throw new Error('Scene regeneration failed.');
+      const updatedJob = (await res.json()) as RenderJobState;
+      setJobs((prev) => prev.map((j) => (j.jobId === updatedJob.jobId ? updatedJob : j)));
+      setStudioMessage(`Scene ${sceneIdx + 1} regenerated and stitched cleanly.`);
+    } catch (err) {
+      setStudioMessage(err instanceof Error ? err.message : 'Unable to regenerate scene.');
+    } finally {
+      setIsRegeneratingScene(null);
+    }
+  };
+
+  const handleUpdateProject = (patch: Partial<VideoProject>) => {
+    if (!activeProject) return;
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === activeProject.id
+          ? { ...p, ...patch, updatedAt: new Date().toISOString() }
+          : p
+      )
+    );
+  };
+
+  const handleUpdateScene = (sceneIdx: number, patch: Partial<SceneItem>) => {
+    if (!activeProject) return;
+    const nextScenes = activeProject.scenes.map((s, i) =>
+      i === sceneIdx ? { ...s, ...patch } : s
+    );
+    handleUpdateProject({ scenes: nextScenes });
+  };
+
+  const handleReorderScenes = (fromIdx: number, toIdx: number) => {
+    if (!activeProject) return;
+    const copy = [...activeProject.scenes];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    const reindexed = copy.map((s, i) => ({ ...s, order: i + 1 }));
+    handleUpdateProject({ scenes: reindexed });
+  };
+
+  const handleDuplicateProject = (proj: VideoProject) => {
+    const copy: VideoProject = {
+      ...proj,
+      id: `proj_${Date.now()}`,
+      name: `${proj.name} (Copy)`,
+      status: 'Queued',
+      renderJobId: undefined,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setProjects((prev) => [copy, ...prev]);
+    if (user) void saveProjectToFirestore(copy, user.uid).catch(() => {});
+  };
+
+  const handleDeleteProject = (projId: string) => {
+    setProjects((prev) => prev.filter((p) => p.id !== projId));
+    if (user) void deleteProjectFromFirestore(projId).catch(() => {});
+  };
+
+  const handleExportProjectJson = (proj: VideoProject) => {
+    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${proj.name.replace(/[^a-zA-Z0-9]+/g, '_')}.natton.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveCharacter = (char: CharacterProfile) => {
+    const withOwner = { ...char, ownerId: user?.uid || 'local' };
+    setCharacters((prev) => [withOwner, ...prev]);
+    if (user) void saveCharacterToFirestore(withOwner, user.uid).catch(() => {});
+  };
+
+  const handleToggleCharacterLock = (charId: string) => {
+    setCharacters((prev) =>
+      prev.map((c) => {
+        if (c.id !== charId) return c;
+        const updated = { ...c, isLocked: !c.isLocked };
+        if (user && updated.ownerId === user.uid) {
+          void saveCharacterToFirestore(updated, user.uid).catch(() => {});
+        }
+        return updated;
+      })
+    );
+  };
+
+  const handleCreateCourseSeries = async (params: {
+    title: string;
+    mode: 'course' | 'series';
+    ageGroup: AgeGroup;
+    language: VideoLanguage;
+    characterId: string;
+    narratorVoice: VoiceStyle;
+    lessonTitles: string[];
+  }) => {
+    const courseId = `course_${Date.now()}`;
+    const newCourse: CourseSeries = {
+      id: courseId,
+      title: params.title,
+      mode: params.mode,
+      ageGroup: params.ageGroup,
+      language: params.language,
+      characterId: params.characterId,
+      narratorVoice: params.narratorVoice,
+      lessonTitles: params.lessonTitles,
+      projectIds: [],
+      ownerId: user?.uid || 'local',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setCourses((prev) => [newCourse, ...prev]);
+    if (user) void saveCourseToFirestore(newCourse, user.uid).catch(() => {});
+
+    for (let i = 0; i < params.lessonTitles.length; i++) {
+      const lessonTitle = params.lessonTitles[i];
+      await buildAndRenderProject({
+        pName: `${params.title} - ${lessonTitle}`,
+        pTopic: lessonTitle,
+        pAge: params.ageGroup,
+        pLang: params.language,
+        pDur: 30,
+        pRatio: '16:9',
+        pRes: '720p',
+        pFps: 24,
+        pCharId: params.characterId,
+        pVoice: params.narratorVoice,
+        pTemplateId: params.mode === 'course' ? 'tpl-course-intro' : 'tpl-ai-adventure',
+        courseId,
+        seriesName: params.title,
+        episodeNumber: i + 1,
+        startRender: true,
+        navigateToTimeline: i === 0,
+      });
+    }
+  };
+
+  const handleUseTemplate = (tpl: VideoTemplate) => {
+    setTemplateId(tpl.id);
+    setTopic(tpl.sampleTopic);
+    setProjectName(tpl.title);
+    setDurationSec(tpl.defaultDurationSec);
+    setAspectRatio(tpl.defaultAspectRatio);
+    setSelectedCharacterId(tpl.recommendedCharacterId);
+    const char = characters.find((c) => c.id === tpl.recommendedCharacterId);
+    if (char) setVoiceStyle(char.voiceStyle);
+    setActiveTab('create');
+  };
+
+  const handleControlJob = async (
+    jobId: string,
+    action: 'pause' | 'resume' | 'cancel' | 'retry'
+  ) => {
+    const res = await fetch(`/api/jobs/${jobId}/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as RenderJobState;
+      setJobs((prev) => prev.map((j) => (j.jobId === jobId ? updated : j)));
+    }
+  };
+
+  const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'create', label: 'Create Video', icon: Plus },
+    { id: 'characters', label: 'Character Studio', icon: Users },
+    { id: 'timeline', label: 'Timeline Editor', icon: Layers },
+    { id: 'courses', label: 'Courses & Series', icon: BookOpen },
+    { id: 'templates', label: 'Templates (15)', icon: LayoutTemplate },
+    { id: 'media', label: 'Voices & Brand Kit', icon: Volume2 },
+    { id: 'queue', label: 'Render Queue', icon: Film },
+    { id: 'admin', label: 'Admin Panel', icon: Settings },
+  ];
+
+  const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label || 'Studio';
+
+  return (
+    <div className="min-h-screen flex bg-[#F5FAFD] text-[#071B4D]">
+      {/* Desktop & Mobile Sidebar */}
+      <aside
+        className={`${
+          mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden lg:flex'
+        } w-64 shrink-0 flex-col bg-[#071B4D] text-white border-r border-[#0B245C]`}
+      >
+        <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2">
+          <div className="bg-white rounded-lg px-3 py-2 w-full flex items-center justify-center">
+            <img
+              src={NATTON_BRAND_LOGO_URL}
+              alt="NATTON SkillX Junior"
+              referrerPolicy="no-referrer"
+              className="h-10 w-auto object-contain"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 text-white/80 hover:text-white"
+            aria-label="Close navigation"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#25B9E6]/20 text-white border border-[#25B9E6]/40'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#25B9E6]' : 'text-slate-400'}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-white/10 text-xs text-slate-300 space-y-2">
+          <p className="font-semibold text-[#20C5D8]">Active Character Lock</p>
+          <div className="flex items-center gap-2.5 bg-[#0B245C] rounded-lg p-2">
+            <img
+              src={activeCharacter.referenceImage}
+              alt={activeCharacter.name}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-md object-cover border border-[#25B9E6]"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">{activeCharacter.name}</p>
+              <p className="text-[11px] text-slate-300 truncate">{activeCharacter.characterCode}</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar Contract: Breadcrumb — Auth — 1 Primary Action */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-[#071B4D]"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm truncate">
+              <span className="font-display font-bold text-[#071B4D] whitespace-nowrap">
+                NATTON SkillX Junior Studio
+              </span>
+              <span className="text-slate-400" aria-hidden="true">/</span>
+              <span className="text-slate-600 font-medium truncate">{activeNavLabel}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {authReady && user ? (
+              <div className="flex items-center gap-2.5">
+                <span className="hidden sm:inline text-xs font-medium text-slate-600 truncate max-w-[160px]">
+                  {user.displayName || user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void signOutStudio()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  void signInWithGoogle().catch((err) => {
+                    setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled.');
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg text-[#071B4D] hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In to Sync
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('create')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Video className="w-3.5 h-3.5" />
+              CREATE MY VIDEO
+            </button>
+          </div>
+        </header>
+
+        {/* Studio Notifications */}
+        {(studioMessage || authError) && (
+          <div className="px-4 sm:px-6 pt-4">
+            <div className="bg-white border border-[#25B9E6] rounded-lg px-4 py-2.5 flex items-center justify-between text-xs text-[#071B4D]">
+              <span>{authError || studioMessage}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioMessage('');
+                  setAuthError('');
+                }}
+                className="text-slate-400 hover:text-[#071B4D]"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active View Content */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {activeTab === 'dashboard' && (
+            <div className="space-y-8">
+              {/* Hero Workspace Banner */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-7 space-y-3">
+                  <p className="text-xs font-semibold text-[#20C5D8]">
+                    NATTON Junior Future Learning World
+                  </p>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#071B4D] text-balance">
+                    Educational AI Video Studio Built for Consistent Child-Safe Storytelling
+                  </h1>
+                  <p className="text-sm text-slate-600 max-w-2xl">
+                    Unlimited project generation — subject to available processing resources. Create 30-second Reels, 5-minute lessons, or full multi-episode courses in English and Kannada with locked character continuity and real FFmpeg MP4 rendering.
+                  </p>
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('create')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-4 h-4" />
+                      CREATE MY VIDEO
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('characters')}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg border border-slate-200 text-[#071B4D] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Character Studio
+                    </button>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5">
+                  <div className="rounded-xl overflow-hidden border border-slate-200 aspect-video bg-[#071B4D]">
+                    <img
+                      src="/src/assets/images/env_future_classroom_1797585183620.jpg"
+                      alt="NATTON Junior Future Learning Classroom"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                {[
+                  { label: 'Total Projects', val: stats.totalProjects },
+                  { label: 'Videos Generated', val: stats.videosGenerated },
+                  { label: 'Characters', val: stats.charactersCount },
+                  { label: 'Completed Videos', val: stats.completedVideos },
+                  { label: 'Processing Queue', val: stats.processingQueue },
+                  { label: 'Failed Renders', val: stats.failedGenerations },
+                  { label: 'Storage Used', val: stats.storageUsedLabel },
+                ].map((kpi) => (
+                  <div key={kpi.label} className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500 truncate">{kpi.label}</p>
+                    <p className="font-display text-xl font-bold text-[#071B4D] mt-1 tabular-nums">
+                      {kpi.val}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Project Management Table */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <FolderKanban className="w-4 h-4 text-[#25B9E6]" />
+                    <h2 className="font-display text-base font-bold text-[#071B4D]">
+                      Video Projects & History
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('create')}
+                    className="text-xs font-semibold text-[#25B9E6] hover:text-[#071B4D]"
+                  >
+                    + New Project
+                  </button>
+                </div>
+
+                {projects.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No projects yet. Start by creating your first educational video.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F5FAFD] text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="py-3 px-4 font-semibold">Project Name & Topic</th>
+                          <th className="py-3 px-4 font-semibold">Age / Lang</th>
+                          <th className="py-3 px-4 font-semibold">Format</th>
+                          <th className="py-3 px-4 font-semibold">Character</th>
+                          <th className="py-3 px-4 font-semibold">Status</th>
+                          <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {projects.map((proj) => {
+                          const char = characters.find((c) => c.id === proj.characterId);
+                          const job = jobs.find((j) => j.jobId === proj.renderJobId);
+                          return (
+                            <tr key={proj.id} className="hover:bg-slate-50/70">
+                              <td className="py-3 px-4">
+                                <p className="font-semibold text-[#071B4D]">{proj.name}</p>
+                                <p className="text-slate-500 truncate max-w-xs">{proj.topic}</p>
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                                Age {proj.ageGroup} · {proj.language}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                                {proj.durationSec}s · {proj.aspectRatio}
+                              </td>
+                              <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                                {char?.name || proj.characterId}
+                              </td>
+                              <td className="py-3 px-4 font-semibold whitespace-nowrap">
+                                <span
+                                  className={
+                                    proj.status === 'Completed'
+                                      ? 'text-emerald-700'
+                                      : proj.status === 'Failed'
+                                        ? 'text-red-600'
+                                        : 'text-[#071B4D]'
+                                  }
+                                >
+                                  {proj.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveProjectId(proj.id);
+                                      setActiveSceneIndex(0);
+                                      setActiveTab('timeline');
+                                    }}
+                                    className="px-2.5 py-1 rounded bg-[#071B4D] text-white font-semibold hover:bg-[#0B245C]"
+                                  >
+                                    Open
+                                  </button>
+                                  {job?.status === 'Completed' && job.mp4Url && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void downloadVideoMp4(job.mp4Url!, job.outputFileName).catch((err) => {
+                                          setStudioMessage(
+                                            err instanceof Error ? err.message : 'Unable to download MP4.'
+                                          );
+                                        });
+                                      }}
+                                      className="p-1.5 rounded border border-slate-200 text-[#F47B32] hover:bg-orange-50"
+                                      title="Download MP4"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = window.prompt('Rename project:', proj.name);
+                                      if (next && next.trim()) {
+                                        setProjects((prev) =>
+                                          prev.map((item) =>
+                                            item.id === proj.id
+                                              ? { ...item, name: next.trim() }
+                                              : item
+                                          )
+                                        );
+                                      }
+                                    }}
+                                    className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                    title="Rename"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDuplicateProject(proj)}
+                                    className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                    title="Duplicate"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExportProjectJson(proj)}
+                                    className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                    title="Export JSON"
+                                  >
+                                    <Archive className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteProject(proj.id)}
+                                    className="p-1.5 rounded border border-slate-200 text-red-600 hover:bg-red-50"
+                                    title="Delete"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'create' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Primary One-Click Generator */}
+              <form
+                onSubmit={handleGenerateVideo}
+                className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+              >
+                <div className="border-b border-slate-100 pb-4">
+                  <h2 className="font-display text-xl font-bold text-[#071B4D]">
+                    Create Educational Video
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Generates age-adapted script, structured scene prompts, bilingual subtitles, locked character continuity, and real MP4 video output via FFmpeg.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Educational Topic
+                    </label>
+                    <input
+                      required
+                      value={topic}
+                      onChange={(e) => setTopic(e.target.value)}
+                      placeholder="e.g. What is Artificial Intelligence?"
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Project Name
+                    </label>
+                    <input
+                      value={projectName}
+                      onChange={(e) => setProjectName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Template Style
+                    </label>
+                    <select
+                      value={templateId}
+                      onChange={(e) => setTemplateId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {VIDEO_TEMPLATES.map((t) => (
+                        <option key={t.id} value={t.id}>{t.title}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Target Age / Level
+                    </label>
+                    <select
+                      value={ageGroup}
+                      onChange={(e) => setAgeGroup(e.target.value as AgeGroup)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="4-6">Age 4–6 (Simple Everyday Examples)</option>
+                      <option value="7-9">Age 7–9 (Curious Explorers)</option>
+                      <option value="10-12">Age 10–12 (Guided Logic)</option>
+                      <option value="13-15">Age 13–15 (Applied STEM)</option>
+                      <option value="Beginner">Beginner Track</option>
+                      <option value="Intermediate">Intermediate Track</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Narration & Subtitle Language
+                    </label>
+                    <select
+                      value={language}
+                      onChange={(e) => setLanguage(e.target.value as VideoLanguage)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="English">English</option>
+                      <option value="Kannada">Kannada (ಕನ್ನಡ)</option>
+                      <option value="English + Kannada">English + Kannada (Bilingual)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Locked Character Reference
+                    </label>
+                    <select
+                      value={selectedCharacterId}
+                      onChange={(e) => setSelectedCharacterId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {characters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.isLocked ? '(Locked)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Narrator Voice
+                    </label>
+                    <select
+                      value={voiceStyle}
+                      onChange={(e) => setVoiceStyle(e.target.value as VoiceStyle)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {VOICE_LIBRARY.map((v) => (
+                        <option key={v.id} value={v.name}>{v.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-[#071B4D] mb-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={twoWayDialogueEnabled}
+                        onChange={(e) => setTwoWayDialogueEnabled(e.target.checked)}
+                        className="accent-[#25B9E6]"
+                      />
+                      Two-Way Character Dialogue (Co-Host)
+                    </label>
+                    <select
+                      value={secondaryCharacterId}
+                      disabled={!twoWayDialogueEnabled}
+                      onChange={(e) => setSecondaryCharacterId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white disabled:opacity-50"
+                    >
+                      {characters
+                        .filter((c) => c.id !== selectedCharacterId)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Co-Host: {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Video Duration
+                    </label>
+                    <div className="flex gap-2">
+                      {!customDurationMode ? (
+                        <select
+                          value={durationSec}
+                          onChange={(e) => setDurationSec(Number(e.target.value))}
+                          className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white tabular-nums"
+                        >
+                          {DURATION_PRESETS.map((d) => (
+                            <option key={d.sec} value={d.sec}>{d.label}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="number"
+                          min={15}
+                          max={1800}
+                          value={durationSec}
+                          onChange={(e) => setDurationSec(Math.max(15, Number(e.target.value) || 30))}
+                          className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCustomDurationMode((v) => !v)}
+                        className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        {customDurationMode ? 'Presets' : 'Custom'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Format & Aspect Ratio
+                    </label>
+                    <select
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="9:16">9:16 (Instagram Reels / YouTube Shorts)</option>
+                      <option value="16:9">16:9 (YouTube / Website / Presentation)</option>
+                      <option value="1:1">1:1 (Square Social)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                      Export Resolution & FPS
+                    </label>
+                    <div className="flex gap-2">
+                      <select
+                        value={resolution}
+                        onChange={(e) => setResolution(e.target.value as VideoResolution)}
+                        className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option value="720p">720p HD (Fast)</option>
+                        <option value="1080p">1080p Full HD</option>
+                        <option value="4K">4K Ready</option>
+                      </select>
+                      <select
+                        value={fps}
+                        onChange={(e) => setFps(Number(e.target.value))}
+                        className="w-24 px-2 py-2 text-sm border border-slate-200 rounded-lg bg-white tabular-nums"
+                      >
+                        <option value={24}>24 FPS</option>
+                        <option value={25}>25 FPS</option>
+                        <option value={30}>30 FPS</option>
+                        <option value={60}>60 FPS</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
+                  <p className="text-xs text-slate-500">
+                    Unlimited generation — powered by local FFmpeg & modular providers.
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors"
+                  >
+                    <Video className="w-4 h-4" />
+                    {isGenerating ? 'Preparing Pipeline...' : 'GENERATE VIDEO'}
+                  </button>
+                </div>
+              </form>
+
+              {/* AUTO CREATE One-Input Panel */}
+              <div className="lg:col-span-4 space-y-5">
+                <form
+                  onSubmit={handleAutoCreate}
+                  className="bg-[#071B4D] text-white rounded-xl p-6 space-y-4"
+                >
+                  <div className="flex items-center gap-2 text-[#25B9E6]">
+                    <Sparkles className="w-4 h-4" />
+                    <span className="text-xs font-bold tracking-wide">AUTO CREATE MODE</span>
+                  </div>
+                  <h3 className="font-display text-lg font-bold">
+                    Enter One Topic — Studio Decides Everything
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Automatically selects the script, locked character, voice, music, subtitles, transitions, NATTON intro/outro, and renders the MP4.
+                  </p>
+                  <input
+                    required
+                    value={autoTopic}
+                    onChange={(e) => setAutoTopic(e.target.value)}
+                    placeholder="e.g. What is AI?"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white text-[#071B4D] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8] transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    AUTO CREATE VIDEO
+                  </button>
+                </form>
+
+                {/* Active Cast Card */}
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <h4 className="font-display text-sm font-bold text-[#071B4D]">
+                    Selected Cast Continuity
+                  </h4>
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={
+                        (characters.find((c) => c.id === selectedCharacterId) || characters[0])
+                          .referenceImage
+                      }
+                      alt="Selected character"
+                      referrerPolicy="no-referrer"
+                      className="w-14 h-14 rounded-lg object-cover border border-[#25B9E6]"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#071B4D] truncate">
+                        {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).characterCode}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'characters' && (
+            <CharacterStudioView
+              characters={characters}
+              selectedCharacterId={selectedCharacterId}
+              onSelectCharacter={(id) => {
+                setSelectedCharacterId(id);
+                const c = characters.find((ch) => ch.id === id);
+                if (c) setVoiceStyle(c.voiceStyle);
+              }}
+              onSaveCharacter={handleSaveCharacter}
+              onToggleLock={handleToggleCharacterLock}
+            />
+          )}
+
+          {activeTab === 'timeline' && activeProject && (
+            <TimelineEditorView
+              project={activeProject}
+              character={activeCharacter}
+              secondaryCharacter={activeSecondaryCharacter}
+              allCharacters={characters}
+              brandSettings={brandSettings}
+              renderJob={activeJob}
+              activeSceneIndex={activeSceneIndex}
+              onSelectScene={setActiveSceneIndex}
+              onUpdateProject={handleUpdateProject}
+              onUpdateScene={handleUpdateScene}
+              onReorderScenes={handleReorderScenes}
+              onRegenerateSingleScene={(idx) => void handleRegenerateSingleScene(idx)}
+              onRenderFullVideo={() => void handleRenderActiveProject()}
+              isRegeneratingScene={isRegeneratingScene}
+            />
+          )}
+
+          {(activeTab === 'courses' || activeTab === 'templates') && (
+            <CoursesAndTemplatesView
+              mode={activeTab}
+              characters={characters}
+              courses={courses}
+              onCreateCourseSeries={(p) => void handleCreateCourseSeries(p)}
+              onUseTemplate={handleUseTemplate}
+            />
+          )}
+
+          {(activeTab === 'media' || activeTab === 'queue' || activeTab === 'admin') && (
+            <AdminAndEnginesView
+              activeSection={activeTab}
+              jobs={jobs}
+              capabilities={capabilities}
+              providers={providers}
+              brandSettings={brandSettings}
+              isAdminUser={isAdminUser}
+              userEmail={user?.email || null}
+              onControlJob={(id, act) => void handleControlJob(id, act)}
+              onToggleProvider={(key) => {
+                setProviders((prev) =>
+                  prev.map((p) => {
+                    if (p.providerKey !== key) return p;
+                    const updated = { ...p, enabled: !p.enabled };
+                    if (user && isAdminUser) {
+                      void saveProviderToFirestore(updated, user.uid).catch(() => {});
+                    }
+                    return updated;
+                  })
+                );
+              }}
+              onUpdateProviderEndpoint={(key, url) => {
+                setProviders((prev) =>
+                  prev.map((p) => (p.providerKey === key ? { ...p, endpointUrl: url } : p))
+                );
+              }}
+              onSaveBrandSettings={(next) => {
+                setBrandSettings(next);
+                if (user && isAdminUser) {
+                  void saveBrandSettingsToFirestore(next, user.uid).catch(() => {});
+                }
+              }}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

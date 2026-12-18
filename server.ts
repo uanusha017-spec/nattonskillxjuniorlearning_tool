@@ -1,0 +1,352 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import {
+  DEFAULT_BRAND_SETTINGS,
+  DEFAULT_CHARACTERS,
+  DEFAULT_PROVIDERS,
+} from './src/data/studioDefaults.ts';
+import type { SceneItem, VideoProject } from './src/types/studio.ts';
+import {
+  buildOutputFileName,
+  generateInteractiveCharacterReply,
+  generateScenePlan,
+} from './server/promptEngine.ts';
+import { synthesizeHumanNarration, synthesizeTwoWayDialogue } from './server/voiceEngine.ts';
+import {
+  controlRenderJob,
+  detectHardwareCapabilities,
+  getConfinedJobDir,
+  getRenderJob,
+  listRenderJobs,
+  regenerateSingleSceneInJob,
+  startRenderJob,
+} from './server/videoPipeline.ts';
+
+const PORT = 3000;
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+
+// Neural Human Speech + Phoneme Viseme Timeline Endpoint
+app.post('/api/tts/speak', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const narrationEn = typeof body.narrationEn === 'string' ? body.narrationEn.slice(0, 1200) : '';
+    const narrationKn = typeof body.narrationKn === 'string' ? body.narrationKn.slice(0, 1200) : '';
+    if (!narrationEn.trim() && !narrationKn.trim()) {
+      res.status(400).json({ error: 'Narration text is required.' });
+      return;
+    }
+    const result = await synthesizeHumanNarration({
+      narrationEn,
+      narrationKn,
+      language: body.language || 'English',
+      voiceStyle: body.voiceStyle || 'Friendly Female Teacher',
+      ageGroup: body.ageGroup || '7-9',
+    });
+    const fileName = path.basename(result.mp3Path);
+    res.json({
+      audioUrl: `/api/tts/audio/${fileName}`,
+      durationSec: result.durationSec,
+      visemes: result.visemes,
+      voiceName: result.voiceName,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'TTS synthesis failed.' });
+  }
+});
+
+// Two-Way Multi-Speaker Dialogue Voice + Parallel Lip-Sync Timelines
+app.post('/api/tts/dialogue', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const turns = Array.isArray(body.turns) ? body.turns : [];
+    if (turns.length === 0) {
+      res.status(400).json({ error: 'At least one dialogue turn is required.' });
+      return;
+    }
+    const result = await synthesizeTwoWayDialogue({
+      turns,
+      language: body.language || 'English',
+      primaryVoiceStyle: body.primaryVoiceStyle || 'Friendly Robot',
+      secondaryVoiceStyle: body.secondaryVoiceStyle || 'Young Narrator',
+      ageGroup: body.ageGroup || '7-9',
+    });
+    const fileName = path.basename(result.mp3Path);
+    res.json({
+      audioUrl: `/api/tts/audio/${fileName}`,
+      durationSec: result.durationSec,
+      turns: result.turns,
+      primaryVisemes: result.primaryVisemes,
+      secondaryVisemes: result.secondaryVisemes,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Dialogue synthesis failed.' });
+  }
+});
+
+// Live Two-Way Communication Endpoint (User asks/speaks -> Character replies with voice & lip-sync)
+app.post('/api/interact/reply', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 400) : '';
+    if (!message) {
+      res.status(400).json({ error: 'Message is required for two-way interaction.' });
+      return;
+    }
+    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 200) : 'Smart Learning';
+    const characterName =
+      typeof body.characterName === 'string' ? body.characterName.trim().slice(0, 80) : 'Junior Bot';
+    const ageGroup = body.ageGroup || '7-9';
+    const language = body.language || 'English';
+    const voiceStyle = body.voiceStyle || 'Friendly Robot';
+
+    const reply = generateInteractiveCharacterReply({
+      userMessage: message,
+      topic,
+      characterName,
+      ageGroup,
+    });
+
+    const speech = await synthesizeHumanNarration({
+      narrationEn: reply.replyEn,
+      narrationKn: reply.replyKn,
+      language,
+      voiceStyle,
+      ageGroup,
+    });
+    const fileName = path.basename(speech.mp3Path);
+
+    res.json({
+      replyEn: reply.replyEn,
+      replyKn: reply.replyKn,
+      keyword: reply.keyword,
+      audioUrl: `/api/tts/audio/${fileName}`,
+      durationSec: speech.durationSec,
+      visemes: speech.visemes,
+      voiceName: speech.voiceName,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Interactive reply failed.' });
+  }
+});
+
+app.get('/api/tts/audio/:fileName', (req, res) => {
+  const safeName = req.params.fileName.replace(/[^a-zA-Z0-9._-]/g, '');
+  const ttsDir = path.resolve('/tmp/natton_tts_cache');
+  const audioPath = path.resolve(ttsDir, safeName);
+  if (!audioPath.startsWith(ttsDir + path.sep) || !fs.existsSync(audioPath)) {
+    res.status(404).json({ error: 'Audio clip not found.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.sendFile(audioPath);
+});
+
+// Hardware & Inference Engine Capability Probe
+app.get('/api/system/capabilities', async (_req, res) => {
+  try {
+    const caps = await detectHardwareCapabilities();
+    res.json(caps);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to probe capabilities.' });
+  }
+});
+
+// Prompt Engine & Bilingual Scene Plan Generator (Works 100% locally without Gemini)
+app.post('/api/scripts/generate', (req, res) => {
+  try {
+    const body = req.body || {};
+    const topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim().slice(0, 300) : 'What is Artificial Intelligence?';
+    const ageGroup = body.ageGroup || '7-9';
+    const language = body.language || 'English';
+    const durationSec = Math.min(1800, Math.max(15, Number(body.durationSec) || 30));
+    const aspectRatio = body.aspectRatio || '9:16';
+    const templateId = typeof body.templateId === 'string' ? body.templateId : 'tpl-what-is-ai';
+    const character =
+      body.character ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.characterId) ||
+      DEFAULT_CHARACTERS[0];
+    const secondaryCharacter =
+      body.secondaryCharacter ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.secondaryCharacterId) ||
+      DEFAULT_CHARACTERS.find((c) => c.id !== character.id) ||
+      DEFAULT_CHARACTERS[1];
+    const twoWayDialogueEnabled = body.twoWayDialogueEnabled !== false;
+
+    const scenes = generateScenePlan({
+      topic,
+      ageGroup,
+      language,
+      durationSec,
+      aspectRatio,
+      character,
+      secondaryCharacter,
+      twoWayDialogueEnabled,
+      templateId,
+    });
+
+    res.json({
+      topic,
+      ageGroup,
+      language,
+      durationSec,
+      aspectRatio,
+      scenes,
+      outputFileName: buildOutputFileName(body.projectName || topic, body.episodeNumber),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid script parameters.' });
+  }
+});
+
+// Real FFmpeg Render Queue Endpoints
+app.get('/api/jobs', (_req, res) => {
+  res.json({ jobs: listRenderJobs(), providers: DEFAULT_PROVIDERS });
+});
+
+app.post('/api/jobs', (req, res) => {
+  try {
+    const body = req.body || {};
+    const project = body.project as VideoProject;
+    if (!project || !project.topic || !Array.isArray(project.scenes) || project.scenes.length === 0) {
+      res.status(400).json({ error: 'Project with at least one scene is required to start video rendering.' });
+      return;
+    }
+    const character =
+      body.character ||
+      DEFAULT_CHARACTERS.find((c) => c.id === project.characterId) ||
+      DEFAULT_CHARACTERS[0];
+    const secondaryCharacter =
+      body.secondaryCharacter ||
+      (project.secondaryCharacterId
+        ? DEFAULT_CHARACTERS.find((c) => c.id === project.secondaryCharacterId)
+        : undefined);
+
+    const jobState = startRenderJob({
+      project,
+      character,
+      secondaryCharacter,
+      brandSettings: body.brandSettings || DEFAULT_BRAND_SETTINGS,
+      providerId: typeof body.providerId === 'string' ? body.providerId : 'prov-local-ffmpeg',
+    });
+    res.status(201).json(jobState);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to enqueue render job.' });
+  }
+});
+
+app.get('/api/jobs/:jobId', (req, res) => {
+  try {
+    const job = getRenderJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Render job not found.' });
+      return;
+    }
+    res.json(job);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid job ID.' });
+  }
+});
+
+app.post('/api/jobs/:jobId/control', (req, res) => {
+  try {
+    const action = req.body?.action;
+    if (!['pause', 'resume', 'cancel', 'retry'].includes(action)) {
+      res.status(400).json({ error: 'Unsupported queue action.' });
+      return;
+    }
+    const updated = controlRenderJob(req.params.jobId, action);
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Control action failed.' });
+  }
+});
+
+app.post('/api/jobs/:jobId/scenes/:sceneIndex/regenerate', async (req, res) => {
+  try {
+    const sceneIndex = Number(req.params.sceneIndex);
+    if (!Number.isInteger(sceneIndex) || sceneIndex < 0) {
+      res.status(400).json({ error: 'Invalid scene index.' });
+      return;
+    }
+    const updatedScene = req.body?.scene as Partial<SceneItem> | undefined;
+    const state = await regenerateSingleSceneInJob(req.params.jobId, sceneIndex, updatedScene);
+    res.json(state);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Scene regeneration failed.' });
+  }
+});
+
+app.get('/api/jobs/:jobId/video', (req, res) => {
+  try {
+    const job = getRenderJob(req.params.jobId);
+    const jobDir = getConfinedJobDir(req.params.jobId);
+    const mp4Path = path.resolve(jobDir, 'final.mp4');
+    if (!mp4Path.startsWith(jobDir + path.sep) || !fs.existsSync(mp4Path)) {
+      res.status(404).json({ error: 'Rendered MP4 file not found.' });
+      return;
+    }
+    const rawName = (job?.outputFileName || 'NATTON_Junior_Video.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileName = rawName.toLowerCase().endsWith('.mp4')
+      ? rawName
+      : `${rawName.replace(/\.[a-z0-9]+$/i, '')}.mp4`;
+    if (req.query.download === '1') {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+      );
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'video/mp4');
+    res.sendFile(mp4Path);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid video request.' });
+  }
+});
+
+app.get('/api/jobs/:jobId/thumbnails/:idx', (req, res) => {
+  try {
+    const idx = Number(req.params.idx);
+    if (![0, 1, 2].includes(idx)) {
+      res.status(400).json({ error: 'Thumbnail index must be 0, 1, or 2.' });
+      return;
+    }
+    const jobDir = getConfinedJobDir(req.params.jobId);
+    const thumbPath = path.resolve(jobDir, `thumb_${idx}.jpg`);
+    if (!thumbPath.startsWith(jobDir + path.sep) || !fs.existsSync(thumbPath)) {
+      res.status(404).json({ error: 'Thumbnail not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.sendFile(thumbPath);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid thumbnail request.' });
+  }
+});
+
+async function startServer() {
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start';
+  if (isProd && fs.existsSync(path.join(distDir, 'index.html'))) {
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`NATTON SkillX Junior AI Video Studio server running on port ${PORT}`);
+  });
+}
+
+void startServer();

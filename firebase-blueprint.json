@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public studio profile for a signed-in NATTON SkillX Junior creator without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["creator", "teacher", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing user email under users/{userId}/private/info.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Admin role assignment document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "Character": {
+      "title": "Character",
+      "description": "Persistent character identity and reference for the Character Continuity Engine.",
+      "type": "object",
+      "properties": {
+        "characterCode": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "roleType": { "type": "string", "enum": ["Child Boy", "Child Girl", "Teacher", "Parent", "Friendly AI Robot", "Scientist", "Astronaut", "Coding Mentor", "Animal Character", "Fantasy Educational"] },
+        "ageCategory": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "genderPresentation": { "type": "string", "maxLength": 40 },
+        "faceReference": { "type": "string", "maxLength": 300 },
+        "hairStyle": { "type": "string", "maxLength": 120 },
+        "clothing": { "type": "string", "maxLength": 200 },
+        "clothingColors": { "type": "string", "maxLength": 120 },
+        "accessories": { "type": "string", "maxLength": 160 },
+        "bodyProportions": { "type": "string", "maxLength": 120 },
+        "renderingStyle": { "type": "string", "maxLength": 120 },
+        "voiceStyle": { "type": "string", "maxLength": 80 },
+        "personality": { "type": "string", "maxLength": 200 },
+        "speakingStyle": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "referenceImage": { "type": "string", "maxLength": 300 },
+        "negativePrompt": { "type": "string", "maxLength": 600 },
+        "seed": { "type": "string", "maxLength": 64 },
+        "isLocked": { "type": "boolean" },
+        "isMascot": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["characterCode", "name", "roleType", "ageCategory", "voiceStyle", "isLocked", "isMascot", "ownerId", "createdAt", "updatedAt"]
+    },
+    "VideoProject": {
+      "title": "VideoProject",
+      "description": "Educational video generation project in NATTON SkillX Junior AI Video Studio.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "ageGroup": { "type": "string", "enum": ["4-6", "7-9", "10-12", "13-15", "Beginner", "Intermediate"] },
+        "language": { "type": "string", "enum": ["English", "Kannada", "English + Kannada"] },
+        "durationSec": { "type": "number" },
+        "aspectRatio": { "type": "string", "enum": ["16:9", "9:16", "1:1"] },
+        "resolution": { "type": "string", "enum": ["720p", "1080p", "4K"] },
+        "fps": { "type": "number" },
+        "characterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voiceStyle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Queued", "Preparing", "Generating Script", "Generating Images", "Generating Animation", "Generating Voice", "Generating Subtitles", "Rendering", "Finalizing", "Completed", "Failed", "Paused", "Archived"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "seriesName": { "type": "string", "maxLength": 140 },
+        "episodeNumber": { "type": "number" },
+        "watermarkEnabled": { "type": "boolean" },
+        "watermarkPosition": { "type": "string", "enum": ["Top-left", "Top-right", "Bottom-left", "Bottom-right"] },
+        "introEnabled": { "type": "boolean" },
+        "outroEnabled": { "type": "boolean" },
+        "selectedThumbnailIndex": { "type": "number" },
+        "outputFileName": { "type": "string", "maxLength": 200 },
+        "renderJobId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "topic", "ageGroup", "language", "durationSec", "aspectRatio", "characterId", "voiceStyle", "templateId", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ProjectScene": {
+      "title": "ProjectScene",
+      "description": "Individual educational scene belonging to a VideoProject.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "sectionType": { "type": "string", "enum": ["Hook", "Introduction", "Main Concept", "Real-World Example", "Interactive Question", "Conclusion", "Call to Action"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "narrationEn": { "type": "string", "maxLength": 1200 },
+        "narrationKn": { "type": "string", "maxLength": 1200 },
+        "subtitleKeyword": { "type": "string", "maxLength": 60 },
+        "visualPrompt": { "type": "string", "maxLength": 1000 },
+        "cameraStyle": { "type": "string", "maxLength": 100 },
+        "emotion": { "type": "string", "maxLength": 60 },
+        "durationSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["Queued", "Rendering", "Completed", "Failed"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "order", "sectionType", "title", "durationSec", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CourseSeries": {
+      "title": "CourseSeries",
+      "description": "Multi-lesson course or multi-episode educational series with locked continuity.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mode": { "type": "string", "enum": ["course", "series"] },
+        "ageGroup": { "type": "string", "enum": ["4-6", "7-9", "10-12", "13-15", "Beginner", "Intermediate"] },
+        "language": { "type": "string", "enum": ["English", "Kannada", "English + Kannada"] },
+        "characterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "narratorVoice": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lessonTitles": { "type": "array", "description": "Bounded list of up to 20 lesson or episode titles." },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mode", "ageGroup", "language", "characterId", "narratorVoice", "lessonTitles", "ownerId", "createdAt", "updatedAt"]
+    },
+    "BrandSettings": {
+      "title": "BrandSettings",
+      "description": "Editable NATTON SkillX Junior outro contact details and brand preferences managed by admins.",
+      "type": "object",
+      "properties": {
+        "organizationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "website": { "type": "string", "maxLength": 160 },
+        "socialHandle": { "type": "string", "maxLength": 120 },
+        "contactInfo": { "type": "string", "maxLength": 160 },
+        "defaultWatermark": { "type": "boolean" },
+        "defaultWatermarkPosition": { "type": "string", "enum": ["Top-left", "Top-right", "Bottom-left", "Bottom-right"] },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationName", "tagline", "defaultWatermark", "defaultWatermarkPosition", "updatedBy", "updatedAt"]
+    },
+    "VideoProviderConfig": {
+      "title": "VideoProviderConfig",
+      "description": "Modular AI video and inference engine configuration controlled from Admin Panel.",
+      "type": "object",
+      "properties": {
+        "providerKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["local_ffmpeg", "local_open_source", "self_hosted", "webgpu", "external_optional"] },
+        "enabled": { "type": "boolean" },
+        "endpointUrl": { "type": "string", "maxLength": 240 },
+        "hardwareTarget": { "type": "string", "maxLength": 100 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerKey", "name", "kind", "enabled", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Creator profile metadata (no PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII subcollection storing user email."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role documents."
+    },
+    "/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/Character" },
+      "description": "Persistent characters and locked references for scene continuity."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/VideoProject" },
+      "description": "Video generation projects owned by creators."
+    },
+    "/projects/{projectId}/scenes/{sceneId}": {
+      "schema": { "$ref": "#/entities/ProjectScene" },
+      "description": "Ordered scenes belonging to a video project."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseSeries" },
+      "description": "Courses and episode series maintaining character and narrator continuity."
+    },
+    "/brandSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/BrandSettings" },
+      "description": "NATTON SkillX Junior global outro and watermark settings."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/VideoProviderConfig" },
+      "description": "Modular AI inference and rendering providers."
+    }
+  }
+}
