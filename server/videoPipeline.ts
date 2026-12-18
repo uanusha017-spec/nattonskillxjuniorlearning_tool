@@ -414,8 +414,8 @@ async function renderSceneSegment(params: {
       `drawbox=x=0:y=0:w=${width}:h=${headerH}:color=0x071B4D@0.86:t=fill,` +
       `drawbox=x=0:y=${subBoxY}:w=${width}:h=${subBoxH}:color=0x071B4D@0.92:t=fill,` +
       `drawbox=x=0:y=${subBoxY}:w=${width}:h=4:color=0x25B9E6:t=fill[bgBase]`,
-    `[1:v]fps=${fps},scale=${charSize}:${charSize}:force_original_aspect_ratio=increase,crop=${charSize}:${charSize},pad=w=iw+8:h=ih+8:x=4:y=4:color=0x25B9E6[charBox]`,
-    `[bgBase][charBox]overlay=x=${charX}:y='${charY}+2*sin(2*PI*1.8*t)'[withChar1]`,
+    `[1:v]fps=${fps},format=rgba,scale=${charSize}:${charSize}[charBox]`,
+    `[bgBase][charBox]overlay=x=${charX}:y='${charY}+2.5*sin(2*PI*1.9*t)'[withChar1]`,
   ];
 
   let currentLabel = '[withChar1]';
@@ -438,8 +438,8 @@ async function renderSceneSegment(params: {
     const secInputIdx = 5;
     const secX = width - charSize - 36;
     filterParts.push(
-      `[${secInputIdx}:v]fps=${fps},scale=${charSize}:${charSize}:force_original_aspect_ratio=increase,crop=${charSize}:${charSize},pad=w=iw+8:h=ih+8:x=4:y=4:color=0xF47B32[charBox2]`,
-      `${currentLabel}[charBox2]overlay=x=${secX}:y='${charY}+2*sin(2*PI*1.8*t+1.4)'[withChar2]`
+      `[${secInputIdx}:v]fps=${fps},format=rgba,scale=${charSize}:${charSize}[charBox2]`,
+      `${currentLabel}[charBox2]overlay=x=${secX}:y='${charY}+2.5*sin(2*PI*1.9*t+1.4)'[withChar2]`
     );
     currentLabel = '[withChar2]';
   }
@@ -461,8 +461,8 @@ async function renderSceneSegment(params: {
       `drawtext=fontfile=${FONT_REGULAR}:textfile=${titleFile}:fontcolor=0x20C5D8:fontsize=${titleFontSize}:x=24:y=${Math.round(headerH * 0.58)},` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${keywordFile}:fontcolor=0xF47B32:fontsize=${kwFontSize}:x=32:y=${subBoxY + 18},` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${subFile}:fontcolor=0xFFFFFF:fontsize=${subFontSize}:line_spacing=8:x=32:y=${subBoxY + 52}[vout]`,
-    `[3:a]apad=whole_dur=${dur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.15[voice]`,
-    `[4:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.20[bgm]`,
+    `[3:a]apad=whole_dur=${dur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.35[voice]`,
+    `[4:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.04[bgm]`,
     `[voice][bgm]amix=inputs=2:duration=longest:normalize=0[aout]`
   );
 

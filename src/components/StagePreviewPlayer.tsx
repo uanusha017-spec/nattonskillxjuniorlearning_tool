@@ -1067,63 +1067,113 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   </div>
                 )}
 
-                {/* Primary Character with Live Lip-Sync */}
-                <div
-                  style={{ transform: `translateY(${primaryBobPx}px)` }}
-                  className={`absolute ${
-                    hasSecondary
-                      ? project.aspectRatio === '9:16'
-                        ? 'left-3 bottom-32 w-28 h-28'
-                        : 'left-4 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
-                      : project.aspectRatio === '9:16'
-                        ? 'left-1/2 -translate-x-1/2 bottom-36 w-40 h-40'
-                        : 'left-5 bottom-28 w-32 h-32 sm:w-40 sm:h-40'
-                  } rounded-xl overflow-hidden border-2 ${
-                    activeTurn?.speaker === 'secondary' && !liveReply
-                      ? 'border-white/40 opacity-90'
-                      : 'border-[#25B9E6] ring-2 ring-[#25B9E6]/40'
-                  } bg-white shadow-md transition-all duration-75`}
-                >
-                  <img
-                    src={character.referenceImage}
-                    alt={character.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                  <MouthOverlaySvg
-                    viseme={primaryViseme}
-                    anchor={mouthAnchorPrimary}
-                    maskSuffix={`p-${character.id}`}
-                  />
-                </div>
+                {/* Primary Cartoon Host with Live YouTube Speech Bubble & Lip-Sync */}
+                {(() => {
+                  const isPrimarySpeaking = Boolean(
+                    isPlaying && (liveReply || activeTurn?.speaker !== 'secondary')
+                  );
+                  const shortPrimary = character.name.split('(')[0].trim();
+                  return (
+                    <div
+                      style={{
+                        transform: `translateY(${primaryBobPx}px) scale(${
+                          isPrimarySpeaking ? 1.06 : hasSecondary && activeTurn?.speaker === 'secondary' ? 0.94 : 1
+                        }) rotate(${isPrimarySpeaking ? (primaryBobPx * 0.6).toFixed(2) : 0}deg)`,
+                      }}
+                      className={`absolute ${
+                        hasSecondary
+                          ? project.aspectRatio === '9:16'
+                            ? 'left-3 bottom-32 w-28 h-28'
+                            : 'left-5 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                          : project.aspectRatio === '9:16'
+                            ? 'left-1/2 -translate-x-1/2 bottom-36 w-40 h-40'
+                            : 'left-6 bottom-28 w-32 h-32 sm:w-40 sm:h-40'
+                      } transition-all duration-150`}
+                    >
+                      {isPrimarySpeaking && (
+                        <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white border-2 border-[#25B9E6] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10">
+                          <span className="text-[11px] font-bold text-[#071B4D]">{shortPrimary}</span>
+                          <span className="inline-flex items-end gap-0.5 h-3">
+                            <span className="w-0.5 h-2 bg-[#25B9E6] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-3 bg-[#25B9E6] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-1.5 bg-[#25B9E6] animate-pulse rounded-full" />
+                          </span>
+                        </div>
+                      )}
+                      <div
+                        className={`relative w-full h-full rounded-full overflow-hidden border-[3px] shadow-xl ${
+                          isPrimarySpeaking
+                            ? 'border-[#25B9E6] ring-4 ring-[#25B9E6]/35'
+                            : 'border-white/55 opacity-92'
+                        } bg-[#0B245C]`}
+                      >
+                        <img
+                          src={character.referenceImage}
+                          alt={character.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <MouthOverlaySvg
+                          viseme={primaryViseme}
+                          anchor={mouthAnchorPrimary}
+                          maskSuffix={`p-${character.id}`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
 
-                {/* Secondary Co-Host Character with Two-Way Live Lip-Sync */}
-                {hasSecondary && secondaryCharacter && mouthAnchorSecondary && (
-                  <div
-                    style={{ transform: `translateY(${secondaryBobPx}px)` }}
-                    className={`absolute ${
-                      project.aspectRatio === '9:16'
-                        ? 'right-3 bottom-32 w-28 h-28'
-                        : 'right-4 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
-                    } rounded-xl overflow-hidden border-2 ${
-                      activeTurn?.speaker === 'secondary' && !liveReply
-                        ? 'border-[#F47B32] ring-2 ring-[#F47B32]/40'
-                        : 'border-white/40 opacity-90'
-                    } bg-white shadow-md transition-all duration-75`}
-                  >
-                    <img
-                      src={secondaryCharacter.referenceImage}
-                      alt={secondaryCharacter.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <MouthOverlaySvg
-                      viseme={secondaryViseme}
-                      anchor={mouthAnchorSecondary}
-                      maskSuffix={`s-${secondaryCharacter.id}`}
-                    />
-                  </div>
-                )}
+                {/* Secondary Co-Host Cartoon Character with Two-Way Live Lip-Sync */}
+                {hasSecondary && secondaryCharacter && mouthAnchorSecondary && (() => {
+                  const isSecondarySpeaking = Boolean(
+                    isPlaying && !liveReply && activeTurn?.speaker === 'secondary'
+                  );
+                  const shortSecondary = secondaryCharacter.name.split('(')[0].trim();
+                  return (
+                    <div
+                      style={{
+                        transform: `translateY(${secondaryBobPx}px) scale(${
+                          isSecondarySpeaking ? 1.06 : activeTurn?.speaker === 'primary' ? 0.94 : 1
+                        }) rotate(${isSecondarySpeaking ? (secondaryBobPx * 0.6).toFixed(2) : 0}deg)`,
+                      }}
+                      className={`absolute ${
+                        project.aspectRatio === '9:16'
+                          ? 'right-3 bottom-32 w-28 h-28'
+                          : 'right-5 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                      } transition-all duration-150`}
+                    >
+                      {isSecondarySpeaking && (
+                        <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white border-2 border-[#F47B32] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10">
+                          <span className="text-[11px] font-bold text-[#071B4D]">{shortSecondary}</span>
+                          <span className="inline-flex items-end gap-0.5 h-3">
+                            <span className="w-0.5 h-2 bg-[#F47B32] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-3 bg-[#F47B32] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-1.5 bg-[#F47B32] animate-pulse rounded-full" />
+                          </span>
+                        </div>
+                      )}
+                      <div
+                        className={`relative w-full h-full rounded-full overflow-hidden border-[3px] shadow-xl ${
+                          isSecondarySpeaking
+                            ? 'border-[#F47B32] ring-4 ring-[#F47B32]/35'
+                            : 'border-white/55 opacity-92'
+                        } bg-[#0B245C]`}
+                      >
+                        <img
+                          src={secondaryCharacter.referenceImage}
+                          alt={secondaryCharacter.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <MouthOverlaySvg
+                          viseme={secondaryViseme}
+                          anchor={mouthAnchorSecondary}
+                          maskSuffix={`s-${secondaryCharacter.id}`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Branded Subtitle Area */}
                 <div className="absolute bottom-0 inset-x-0 bg-[#071B4D]/95 border-t-2 border-[#25B9E6] px-4 py-3">

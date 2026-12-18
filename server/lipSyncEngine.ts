@@ -138,7 +138,7 @@ export async function ensureCharacterVisemeSprites(params: {
     .createHash('sha1')
     .update(
       JSON.stringify({
-        v: 2,
+        v: 3,
         id: params.character.id,
         img: params.characterImagePath,
         size: params.targetSize,
@@ -152,10 +152,12 @@ export async function ensureCharacterVisemeSprites(params: {
   fs.mkdirSync(dir, { recursive: true });
 
   const result = {} as Record<VisemeState, string>;
-  const mouthW = Math.max(36, Math.round(params.targetSize * anchor.wRatio));
-  const mouthH = Math.max(22, Math.round(params.targetSize * anchor.hRatio));
-  const mouthLeft = Math.round(params.targetSize * anchor.xRatio - mouthW / 2);
-  const mouthTop = Math.round(params.targetSize * anchor.yRatio - mouthH / 2);
+  const sz = params.targetSize;
+  const r = Math.round(sz / 2);
+  const mouthW = Math.max(36, Math.round(sz * anchor.wRatio));
+  const mouthH = Math.max(22, Math.round(sz * anchor.hRatio));
+  const mouthLeft = Math.round(sz * anchor.xRatio - mouthW / 2);
+  const mouthTop = Math.round(sz * anchor.yRatio - mouthH / 2);
 
   for (const viseme of ALL_VISEMES) {
     const outPng = path.join(dir, `char_${viseme}.png`);
@@ -165,9 +167,21 @@ export async function ensureCharacterVisemeSprites(params: {
     if (viseme === 'smile') {
       await execFileAsync('convert', [
         params.characterImagePath,
-        '-resize', `${params.targetSize}x${params.targetSize}^`,
+        '-resize', `${sz}x${sz}^`,
         '-gravity', 'center',
-        '-extent', `${params.targetSize}x${params.targetSize}`,
+        '-extent', `${sz}x${sz}`,
+        '(',
+        '-size', `${sz}x${sz}`, 'xc:none',
+        '-fill', 'white',
+        '-draw', `circle ${r},${r} ${r},4`,
+        ')',
+        '-alpha', 'off',
+        '-compose', 'CopyOpacity',
+        '-composite',
+        '-stroke', '#25B9E6',
+        '-strokewidth', '4',
+        '-fill', 'none',
+        '-draw', `circle ${r},${r} ${r},4`,
         outPng,
       ]);
       continue;
@@ -184,13 +198,25 @@ export async function ensureCharacterVisemeSprites(params: {
 
     await execFileAsync('convert', [
       params.characterImagePath,
-      '-resize', `${params.targetSize}x${params.targetSize}^`,
+      '-resize', `${sz}x${sz}^`,
       '-gravity', 'center',
-      '-extent', `${params.targetSize}x${params.targetSize}`,
+      '-extent', `${sz}x${sz}`,
       '-gravity', 'northwest',
       mouthPng,
       '-geometry', `+${mouthLeft}+${mouthTop}`,
       '-composite',
+      '(',
+      '-size', `${sz}x${sz}`, 'xc:none',
+      '-fill', 'white',
+      '-draw', `circle ${r},${r} ${r},4`,
+      ')',
+      '-alpha', 'off',
+      '-compose', 'CopyOpacity',
+      '-composite',
+      '-stroke', '#25B9E6',
+      '-strokewidth', '4',
+      '-fill', 'none',
+      '-draw', `circle ${r},${r} ${r},4`,
       outPng,
     ]);
   }

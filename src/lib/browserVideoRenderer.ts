@@ -236,17 +236,190 @@ export function getBrowserHardwareCapabilities(): HardwareCapabilities {
   };
 }
 
+interface RenderedTurn {
+  speaker: 'primary' | 'secondary';
+  startSec: number;
+  endSec: number;
+  textEn: string;
+  textKn: string;
+  keyword: string;
+}
+
 interface DecodedSceneVoice {
   audioBuffer: AudioBuffer | null;
   durationSec: number;
   primaryVisemes: VisemeEvent[];
   secondaryVisemes: VisemeEvent[];
+  turns: RenderedTurn[];
   hasHumanVoice: boolean;
 }
 
 function findVisemeAt(visemes: VisemeEvent[], tSec: number): VisemeState {
   const match = visemes.find((v) => tSec >= v.startSec && tSec <= v.endSec);
   return match ? match.viseme : 'smile';
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function drawCartoonCharacterStage(params: {
+  ctx: CanvasRenderingContext2D;
+  img: HTMLImageElement | null;
+  x: number;
+  y: number;
+  size: number;
+  anchor: MouthAnchor;
+  viseme: VisemeState;
+  isSpeaking: boolean;
+  accentColor: string;
+  shortName: string;
+  tSec: number;
+  blinkOffset: number;
+}) {
+  const {
+    ctx,
+    img,
+    x,
+    y,
+    size,
+    anchor,
+    viseme,
+    isSpeaking,
+    accentColor,
+    shortName,
+    tSec,
+    blinkOffset,
+  } = params;
+
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const scale = isSpeaking ? 1.06 + Math.sin(tSec * 8) * 0.012 : 0.94;
+  const tilt = isSpeaking ? Math.sin(tSec * 4.2) * 0.032 : Math.sin(tSec * 1.8 + blinkOffset) * 0.014;
+  const radius = size / 2;
+
+  // Soft stage shadow directly beneath the cartoon host
+  ctx.save();
+  ctx.fillStyle = 'rgba(7, 27, 77, 0.5)';
+  ctx.beginPath();
+  ctx.ellipse(cx, y + size + 10, size * 0.42 * scale, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Character body inside smooth circular cartoon stage (zero ugly square borders!)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.rotate(tilt);
+
+  // Subtle ambient rim glow behind active speaker
+  if (isSpeaking) {
+    ctx.fillStyle = accentColor;
+    ctx.globalAlpha = 0.28 + 0.1 * Math.sin(tSec * 9);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.clip();
+
+  if (img) {
+    ctx.drawImage(img, -size / 2, -size / 2, size, size);
+  } else {
+    ctx.fillStyle = '#0B245C';
+    ctx.fillRect(-size / 2, -size / 2, size, size);
+  }
+
+  // Synchronized talking mouth overlay inside transformed space
+  drawMouthOnCanvas(ctx, -size / 2, -size / 2, size, anchor, viseme);
+
+  // Natural blinking eyes (~every 3.4s)
+  const blinkPhase = (tSec + blinkOffset) % 3.4;
+  if (blinkPhase > 3.24) {
+    const eyeY = -size * 0.24;
+    const eyeSpread = size * 0.095;
+    ctx.fillStyle = anchor.skinColor;
+    ctx.beginPath();
+    ctx.ellipse(-eyeSpread, eyeY, size * 0.048, size * 0.032, 0, 0, Math.PI * 2);
+    ctx.ellipse(eyeSpread, eyeY, size * 0.048, size * 0.032, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Crisp subtle spotlight ring around circular host
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = isSpeaking ? accentColor : 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = isSpeaking ? 5 : 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Cartoon speech bubble / speaker pill above active speaker
+  if (isSpeaking) {
+    ctx.save();
+    ctx.font = `bold ${Math.max(13, Math.round(size * 0.095))}px "Plus Jakarta Sans", sans-serif`;
+    const label = shortName.slice(0, 14);
+    const labelW = ctx.measureText(label).width;
+    const bw = labelW + 46;
+    const bh = Math.max(28, Math.round(size * 0.17));
+    const bx = cx - bw / 2;
+    const by = cy - radius * scale - bh - 16 + Math.sin(tSec * 7) * 2;
+
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRectPath(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fill();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Comic speech bubble tail
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, by + bh - 1);
+    ctx.lineTo(cx + 7, by + bh - 1);
+    ctx.lineTo(cx, by + bh + 9);
+    ctx.closePath();
+    ctx.fill();
+
+    // Label text
+    ctx.fillStyle = '#071B4D';
+    ctx.fillText(label, bx + 12, by + bh * 0.66);
+
+    // 3 animated sound equalizer bars
+    const barX = bx + labelW + 20;
+    const midY = by + bh / 2;
+    for (let b = 0; b < 3; b++) {
+      const barH = 5 + Math.abs(Math.sin(tSec * 13 + b * 1.1)) * (bh * 0.36);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(barX + b * 5, midY - barH / 2, 3, barH);
+    }
+    ctx.restore();
+  }
 }
 
 async function audioUrlToArrayBuffer(url: string): Promise<ArrayBuffer> {
@@ -276,11 +449,33 @@ async function fetchAndDecodeSceneVoice(params: {
 }): Promise<DecodedSceneVoice> {
   const { audioCtx, project, character, secondaryCharacter, sceneIndex, twoWay } = params;
   const scene = project.scenes[sceneIndex];
+  const defaultTurns: RenderedTurn[] =
+    twoWay && scene.dialogueTurns && scene.dialogueTurns.length > 0
+      ? scene.dialogueTurns.map((t, idx) => ({
+          speaker: t.speaker,
+          startSec: idx * (scene.durationSec / scene.dialogueTurns!.length),
+          endSec: (idx + 1) * (scene.durationSec / scene.dialogueTurns!.length),
+          textEn: t.textEn,
+          textKn: t.textKn,
+          keyword: t.keyword,
+        }))
+      : [
+          {
+            speaker: 'primary',
+            startSec: 0,
+            endSec: Math.max(3, scene.durationSec),
+            textEn: scene.narrationEn,
+            textKn: scene.narrationKn,
+            keyword: scene.subtitleKeyword,
+          },
+        ];
+
   const fallback: DecodedSceneVoice = {
     audioBuffer: null,
     durationSec: Math.max(3, scene.durationSec),
     primaryVisemes: [],
     secondaryVisemes: [],
+    turns: defaultTurns,
     hasHumanVoice: false,
   };
   if (!audioCtx) return fallback;
@@ -290,6 +485,7 @@ async function fetchAndDecodeSceneVoice(params: {
     let durationSec = scene.durationSec;
     let primaryVisemes: VisemeEvent[] = [];
     let secondaryVisemes: VisemeEvent[] = [];
+    let turns: RenderedTurn[] = defaultTurns;
 
     if (twoWay && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
       const res = await fetch('/api/tts/dialogue', {
@@ -307,6 +503,7 @@ async function fetchAndDecodeSceneVoice(params: {
       const data = (await res.json()) as {
         audioUrl?: string;
         durationSec?: number;
+        turns?: RenderedTurn[];
         primaryVisemes?: VisemeEvent[];
         secondaryVisemes?: VisemeEvent[];
       };
@@ -314,6 +511,9 @@ async function fetchAndDecodeSceneVoice(params: {
       durationSec = data.durationSec || scene.durationSec;
       primaryVisemes = data.primaryVisemes || [];
       secondaryVisemes = data.secondaryVisemes || [];
+      if (Array.isArray(data.turns) && data.turns.length > 0) {
+        turns = data.turns;
+      }
     } else {
       const res = await fetch('/api/tts/speak', {
         method: 'POST',
@@ -335,6 +535,16 @@ async function fetchAndDecodeSceneVoice(params: {
       audioUrl = data.audioUrl || '';
       durationSec = data.durationSec || scene.durationSec;
       primaryVisemes = data.visemes || [];
+      turns = [
+        {
+          speaker: 'primary',
+          startSec: 0,
+          endSec: durationSec,
+          textEn: scene.narrationEn,
+          textKn: scene.narrationKn,
+          keyword: scene.subtitleKeyword,
+        },
+      ];
     }
 
     if (!audioUrl) return fallback;
@@ -347,6 +557,7 @@ async function fetchAndDecodeSceneVoice(params: {
       durationSec: Math.max(audioBuffer.duration, durationSec),
       primaryVisemes,
       secondaryVisemes,
+      turns,
       hasHumanVoice: true,
     };
   } catch {
@@ -587,19 +798,37 @@ export async function startBrowserRenderJob(params: {
     }
 
     await drawFrameLoop(renderSceneMs, (tSec) => {
+      // Smooth Ken Burns slow camera zoom & pan on classroom scene
       ctx.fillStyle = '#071B4D';
       ctx.fillRect(0, 0, width, height);
       if (envImg) {
-        ctx.drawImage(envImg, 0, 0, width, height);
+        const kbScale = 1.03 + 0.025 * Math.sin(tSec * 0.55);
+        const kbX = (width - width * kbScale) * (0.5 + 0.25 * Math.sin(tSec * 0.35));
+        const kbY = (height - height * kbScale) * 0.4;
+        ctx.drawImage(envImg, kbX, kbY, width * kbScale, height * kbScale);
       }
 
-      // Header & Subtitle boxes
-      ctx.fillStyle = 'rgba(7,27,77,0.88)';
+      // Soft ambient gradient overlay so characters & captions read cleanly
+      const gradOverlay = ctx.createLinearGradient(0, 0, 0, height);
+      gradOverlay.addColorStop(0, 'rgba(7,27,77,0.52)');
+      gradOverlay.addColorStop(0.35, 'rgba(7,27,77,0.12)');
+      gradOverlay.addColorStop(0.75, 'rgba(7,27,77,0.45)');
+      gradOverlay.addColorStop(1, 'rgba(7,27,77,0.92)');
+      ctx.fillStyle = gradOverlay;
+      ctx.fillRect(0, 0, width, height);
+
+      // Header & Turn-Aware Subtitle bars
+      ctx.fillStyle = 'rgba(7,27,77,0.86)';
       ctx.fillRect(0, 0, width, headerH);
-      ctx.fillStyle = 'rgba(7,27,77,0.93)';
+      ctx.fillStyle = 'rgba(7,27,77,0.94)';
       ctx.fillRect(0, subBoxY, width, subBoxH);
       ctx.fillStyle = '#25B9E6';
       ctx.fillRect(0, subBoxY, width, 4);
+
+      const activeTurn =
+        voiceData?.turns.find((tr) => tSec >= tr.startSec && tSec <= tr.endSec) ||
+        voiceData?.turns[voiceData.turns.length - 1] ||
+        null;
 
       const pViseme =
         voiceData && voiceData.primaryVisemes.length > 0
@@ -610,27 +839,73 @@ export async function startBrowserRenderJob(params: {
           ? findVisemeAt(voiceData.secondaryVisemes, tSec)
           : 'smile';
 
-      const pSpeaking = pViseme !== 'smile';
-      const sSpeaking = sViseme !== 'smile';
-      const pBob = pSpeaking ? Math.sin(tSec * 11) * 3 : 0;
-      const sBob = sSpeaking ? Math.sin(tSec * 11) * 3 : 0;
+      const pSpeaking = activeTurn ? activeTurn.speaker === 'primary' : pViseme !== 'smile';
+      const sSpeaking = Boolean(twoWay && activeTurn && activeTurn.speaker === 'secondary');
+      const pBob = pSpeaking ? Math.sin(tSec * 9.5) * 3 : Math.sin(tSec * 2) * 1.5;
+      const sBob = sSpeaking ? Math.sin(tSec * 9.5) * 3 : Math.sin(tSec * 2 + 1.5) * 1.5;
 
-      const pX = twoWay ? 28 : project.aspectRatio === '9:16' ? (width - charSize) / 2 : 36;
-      const pY = subBoxY - charSize - 22 + pBob;
-      ctx.fillStyle = pSpeaking ? '#25B9E6' : 'rgba(37,185,230,0.45)';
-      ctx.fillRect(pX - 4, pY - 4, charSize + 8, charSize + 8);
-      if (primaryImg) {
-        ctx.drawImage(primaryImg, pX, pY, charSize, charSize);
+      // Floating holographic keyword badge between cartoon hosts
+      if (twoWay && project.aspectRatio === '16:9') {
+        const kwText = (activeTurn?.keyword || scene.subtitleKeyword || 'LEARN').toUpperCase();
+        ctx.save();
+        const badgeY = subBoxY - charSize * 0.56 + Math.sin(tSec * 2.8) * 6;
+        ctx.font = `bold ${Math.max(15, Math.round(width * 0.017))}px "Plus Jakarta Sans", sans-serif`;
+        const kwW = ctx.measureText(kwText).width + 38;
+        ctx.fillStyle = 'rgba(7, 27, 77, 0.86)';
+        drawRoundedRectPath(ctx, width / 2 - kwW / 2, badgeY - 18, kwW, 36, 18);
+        ctx.fill();
+        ctx.strokeStyle = '#20C5D8';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#25B9E6';
+        ctx.textAlign = 'center';
+        ctx.fillText(kwText, width / 2, badgeY + 6);
+        ctx.textAlign = 'left';
+        ctx.restore();
       }
-      drawMouthOnCanvas(ctx, pX, pY, charSize, pAnchor, pViseme);
+
+      const pShortName = character.name.split('(')[0].trim();
+      const sShortName = secondaryCharacter?.name.split('(')[0].trim() || 'Co-Host';
+
+      const pX = twoWay
+        ? Math.round(width * 0.05)
+        : project.aspectRatio === '9:16'
+          ? (width - charSize) / 2
+          : Math.round(width * 0.06);
+      const pY = subBoxY - charSize - 16 + pBob;
+
+      drawCartoonCharacterStage({
+        ctx,
+        img: primaryImg,
+        x: pX,
+        y: pY,
+        size: charSize,
+        anchor: pAnchor,
+        viseme: pViseme,
+        isSpeaking: pSpeaking,
+        accentColor: '#25B9E6',
+        shortName: pShortName,
+        tSec,
+        blinkOffset: 0.4,
+      });
 
       if (twoWay && secondaryImg && sAnchor) {
-        const sX = width - charSize - 28;
-        const sY = subBoxY - charSize - 22 + sBob;
-        ctx.fillStyle = sSpeaking ? '#F47B32' : 'rgba(244,123,50,0.45)';
-        ctx.fillRect(sX - 4, sY - 4, charSize + 8, charSize + 8);
-        ctx.drawImage(secondaryImg, sX, sY, charSize, charSize);
-        drawMouthOnCanvas(ctx, sX, sY, charSize, sAnchor, sViseme);
+        const sX = width - charSize - Math.round(width * 0.05);
+        const sY = subBoxY - charSize - 16 + sBob;
+        drawCartoonCharacterStage({
+          ctx,
+          img: secondaryImg,
+          x: sX,
+          y: sY,
+          size: charSize,
+          anchor: sAnchor,
+          viseme: sViseme,
+          isSpeaking: sSpeaking,
+          accentColor: '#F47B32',
+          shortName: sShortName,
+          tSec,
+          blinkOffset: 1.9,
+        });
       }
 
       // Watermark
@@ -639,12 +914,13 @@ export async function startBrowserRenderJob(params: {
         const wmH = (logoImg.height / Math.max(1, logoImg.width)) * wmW;
         const wx = project.watermarkPosition.includes('left') ? 18 : width - wmW - 18;
         const wy = project.watermarkPosition.includes('Bottom') ? subBoxY - wmH - 18 : headerH + 14;
-        ctx.fillStyle = 'rgba(255,255,255,0.9)';
-        ctx.fillRect(wx - 4, wy - 4, wmW + 8, wmH + 8);
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        drawRoundedRectPath(ctx, wx - 6, wy - 4, wmW + 12, wmH + 8, 8);
+        ctx.fill();
         ctx.drawImage(logoImg, wx, wy, wmW, wmH);
       }
 
-      // Text overlays
+      // Top Header text
       ctx.fillStyle = '#FFFFFF';
       ctx.font = `bold ${Math.max(15, Math.round(width * 0.018))}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillText(
@@ -656,20 +932,26 @@ export async function startBrowserRenderJob(params: {
       ctx.font = `500 ${Math.max(14, Math.round(width * 0.016))}px "DM Sans", sans-serif`;
       ctx.fillText(scene.title.slice(0, 52), 24, Math.round(headerH * 0.78));
 
-      ctx.fillStyle = '#F47B32';
-      ctx.font = `bold ${Math.max(16, Math.round(width * 0.02))}px "Plus Jakarta Sans", sans-serif`;
-      ctx.fillText((scene.subtitleKeyword || 'LEARN').toUpperCase(), 32, subBoxY + 34);
+      // Active speaker name & keyword header inside YouTube caption card
+      const speakerColor = activeTurn?.speaker === 'secondary' ? '#F47B32' : '#25B9E6';
+      const speakerLabel =
+        activeTurn?.speaker === 'secondary' ? sShortName : pShortName;
+      const kwLabel = (activeTurn?.keyword || scene.subtitleKeyword || 'LEARN').toUpperCase();
 
-      const subtitleText =
-        project.language === 'Kannada' && scene.narrationKn
-          ? scene.narrationKn
-          : scene.narrationEn;
+      ctx.fillStyle = speakerColor;
+      ctx.font = `bold ${Math.max(15, Math.round(width * 0.018))}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText(`${kwLabel}  ·  ${speakerLabel}`, 32, subBoxY + 34);
+
+      const activeLine =
+        project.language === 'Kannada'
+          ? activeTurn?.textKn || scene.narrationKn || scene.narrationEn
+          : activeTurn?.textEn || scene.narrationEn;
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `bold ${Math.max(16, Math.round(width * 0.02))}px "DM Sans", sans-serif`;
-      const subLines = wrapTextLines(ctx, subtitleText, width - 64);
+      ctx.font = `bold ${Math.max(17, Math.round(width * 0.022))}px "DM Sans", sans-serif`;
+      const subLines = wrapTextLines(ctx, activeLine, width - 64);
       subLines.forEach((ln, idx) => {
-        ctx.fillText(ln, 32, subBoxY + 66 + idx * Math.round(width * 0.028));
+        ctx.fillText(ln, 32, subBoxY + 68 + idx * Math.round(width * 0.03));
       });
     });
 
