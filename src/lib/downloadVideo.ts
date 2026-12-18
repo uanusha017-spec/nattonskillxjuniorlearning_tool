@@ -9,7 +9,12 @@ export function ensureMp4FileName(rawName: string | undefined): string {
 
 export async function downloadVideoMp4(mp4Url: string, outputFileName?: string): Promise<void> {
   const safeFileName = ensureMp4FileName(outputFileName);
-  const url = mp4Url.includes('?') ? `${mp4Url}&download=1` : `${mp4Url}?download=1`;
+  const url = mp4Url.startsWith('blob:')
+    ? mp4Url
+    : mp4Url.includes('?')
+      ? `${mp4Url}&download=1`
+      : `${mp4Url}?download=1`;
+
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error('Video MP4 is not ready yet. Please render or wait a moment.');

@@ -43,7 +43,12 @@ import {
   signInWithGoogle,
   signOutStudio,
 } from './lib/firebase.ts';
+import {
+  getBrowserHardwareCapabilities,
+  startBrowserRenderJob,
+} from './lib/browserVideoRenderer.ts';
 import { downloadVideoMp4 } from './lib/downloadVideo.ts';
+import { buildOutputFileName, generateScenePlan } from './lib/promptEngine.ts';
 import {
   deleteProjectFromFirestore,
   fetchUserCharacters,
@@ -142,13 +147,13 @@ export default function App() {
     user?.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   );
 
-  // Load initial hardware capabilities + starter script project from backend
+  // Load initial hardware capabilities + starter script project from backend (with browser fallback)
   useEffect(() => {
     void (async () => {
       try {
         const [capRes, jobsRes, scriptRes] = await Promise.all([
-          fetch('/api/system/capabilities'),
-          fetch('/api/jobs'),
+          fetch('/api/system/capabilities').catch(() => null),
+          fetch('/api/jobs').catch(() => null),
           fetch('/api/scripts/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -164,81 +169,88 @@ export default function App() {
               twoWayDialogueEnabled: true,
               templateId: 'tpl-what-is-ai',
             }),
-          }),
+          }).catch(() => null),
         ]);
 
-        if (capRes.ok) {
+        if (capRes?.ok) {
           setCapabilities((await capRes.json()) as HardwareCapabilities);
+        } else {
+          setCapabilities(getBrowserHardwareCapabilities());
         }
+
         let existingJobs: RenderJobState[] = [];
-        if (jobsRes.ok) {
+        if (jobsRes?.ok) {
           const data = (await jobsRes.json()) as { jobs: RenderJobState[] };
           existingJobs = data.jobs || [];
           setJobs(existingJobs);
         }
-        if (scriptRes.ok) {
-          const sc = (await scriptRes.json()) as {
+
+        let sc: { scenes: SceneItem[]; outputFileName: string };
+        if (scriptRes?.ok) {
+          sc = (await scriptRes.json()) as {
             scenes: SceneItem[];
             outputFileName: string;
           };
-          const now = new Date().toISOString();
-          const starter: VideoProject = {
-            id: 'proj-starter-ai',
-            name: 'What is Artificial Intelligence',
-            topic: 'What is Artificial Intelligence?',
-            ageGroup: '7-9',
-            language: 'English',
-            durationSec: 30,
-            aspectRatio: '9:16',
-            resolution: '720p',
-            fps: 24,
-            characterId: DEFAULT_CHARACTERS[0].id,
-            secondaryCharacterId: DEFAULT_CHARACTERS[1].id,
-            twoWayDialogueEnabled: true,
-            voiceStyle: 'Friendly Robot',
-            templateId: 'tpl-what-is-ai',
-            status: 'Queued',
-            watermarkEnabled: true,
-            watermarkPosition: 'Top-right',
-            introEnabled: true,
-            outroEnabled: true,
-            musicTrackId: MUSIC_LIBRARY[0].id,
-            selectedThumbnailIndex: 0,
-            outputFileName: sc.outputFileName,
-            scenes: sc.scenes,
-            ownerId: 'local',
-            createdAt: now,
-            updatedAt: now,
+        } else {
+          sc = {
+            scenes: generateScenePlan({
+              topic: 'What is Artificial Intelligence?',
+              ageGroup: '7-9',
+              language: 'English',
+              durationSec: 30,
+              aspectRatio: '9:16',
+              character: DEFAULT_CHARACTERS[0],
+              secondaryCharacter: DEFAULT_CHARACTERS[1],
+              twoWayDialogueEnabled: true,
+              templateId: 'tpl-what-is-ai',
+            }),
+            outputFileName: buildOutputFileName('What is Artificial Intelligence'),
           };
+        }
 
-          const existingStarterJob = existingJobs.find((j) => j.projectId === starter.id);
-          if (existingStarterJob) {
-            starter.renderJobId = existingStarterJob.jobId;
-            starter.status = existingStarterJob.status;
-          } else {
-            // Auto-render starter project in background so the video is ready automatically
-            const autoJobRes = await fetch('/api/jobs', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                project: starter,
-                character: DEFAULT_CHARACTERS[0],
-                secondaryCharacter: DEFAULT_CHARACTERS[1],
-                brandSettings: DEFAULT_BRAND_SETTINGS,
-              }),
-            });
-            if (autoJobRes.ok) {
-              const autoJob = (await autoJobRes.json()) as RenderJobState;
-              starter.renderJobId = autoJob.jobId;
-              setJobs((prev) => [autoJob, ...prev]);
-            }
-          }
+        const now = new Date().toISOString();
+        const starter: VideoProject = {
+          id: 'proj-starter-ai',
+          name: 'What is Artificial Intelligence',
+          topic: 'What is Artificial Intelligence?',
+          ageGroup: '7-9',
+          language: 'English',
+          durationSec: 30,
+          aspectRatio: '9:16',
+          resolution: '720p',
+          fps: 24,
+          characterId: DEFAULT_CHARACTERS[0].id,
+          secondaryCharacterId: DEFAULT_CHARACTERS[1].id,
+          twoWayDialogueEnabled: true,
+          voiceStyle: 'Friendly Robot',
+          templateId: 'tpl-what-is-ai',
+          status: 'Queued',
+          watermarkEnabled: true,
+          watermarkPosition: 'Top-right',
+          introEnabled: true,
+          outroEnabled: true,
+          musicTrackId: MUSIC_LIBRARY[0].id,
+          selectedThumbnailIndex: 0,
+          outputFileName: sc.outputFileName,
+          scenes: sc.scenes,
+          ownerId: 'local',
+          createdAt: now,
+          updatedAt: now,
+        };
 
+        const existingStarterJob = existingJobs.find((j) => j.projectId === starter.id);
+        if (existingStarterJob) {
+          starter.renderJobId = existingStarterJob.jobId;
+          starter.status = existingStarterJob.status;
           setProjects((prev) => (prev.length === 0 ? [starter] : prev));
           setActiveProjectId((prev) => prev || starter.id);
+        } else {
+          setProjects((prev) => (prev.length === 0 ? [starter] : prev));
+          setActiveProjectId((prev) => prev || starter.id);
+          await enqueueProjectRender(starter, DEFAULT_CHARACTERS[0], DEFAULT_CHARACTERS[1]);
         }
       } catch {
-        // Non-blocking initial load
+        setCapabilities((prev) => prev || getBrowserHardwareCapabilities());
       }
     })();
   }, []);
@@ -284,12 +296,15 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Poll active rendering jobs
+  // Poll active server rendering jobs
   useEffect(() => {
-    const activeJobs = jobs.filter(
-      (j) => j.status !== 'Completed' && j.status !== 'Failed'
+    const activeServerJobs = jobs.filter(
+      (j) =>
+        !j.jobId.startsWith('browser_job_') &&
+        j.status !== 'Completed' &&
+        j.status !== 'Failed'
     );
-    if (activeJobs.length === 0) return;
+    if (activeServerJobs.length === 0) return;
 
     const interval = window.setInterval(async () => {
       try {
@@ -372,6 +387,92 @@ export default function App() {
     };
   }, [projects, jobs, characters]);
 
+  async function enqueueProjectRender(
+    targetProject: VideoProject,
+    char: CharacterProfile,
+    secChar?: CharacterProfile
+  ): Promise<RenderJobState | null> {
+    const twoWay = Boolean(targetProject.twoWayDialogueEnabled && secChar);
+    const jobRes = await fetch('/api/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: targetProject,
+        character: char,
+        secondaryCharacter: twoWay ? secChar : undefined,
+        brandSettings,
+      }),
+    }).catch(() => null);
+
+    if (jobRes?.ok) {
+      const serverJob = (await jobRes.json()) as RenderJobState;
+      setJobs((prev) => [serverJob, ...prev]);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === targetProject.id
+            ? { ...p, renderJobId: serverJob.jobId, status: serverJob.status }
+            : p
+        )
+      );
+      return serverJob;
+    }
+
+    // Browser-native fallback (runs automatically on Vercel / static hosting without Express)
+    return new Promise<RenderJobState>((resolve) => {
+      let resolved = false;
+      void startBrowserRenderJob({
+        project: targetProject,
+        character: char,
+        secondaryCharacter: twoWay ? secChar : undefined,
+        brandSettings,
+        onUpdate: (updatedState) => {
+          setJobs((prev) =>
+            prev.some((j) => j.jobId === updatedState.jobId)
+              ? prev.map((j) => (j.jobId === updatedState.jobId ? updatedState : j))
+              : [updatedState, ...prev]
+          );
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === targetProject.id
+                ? {
+                    ...p,
+                    renderJobId: updatedState.jobId,
+                    status: updatedState.status,
+                    qualityReport: updatedState.qualityReport || p.qualityReport,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : p
+            )
+          );
+          if (!resolved) {
+            resolved = true;
+            resolve(updatedState);
+          }
+        },
+      }).catch(() => {
+        if (!resolved) {
+          resolved = true;
+          resolve({
+            jobId: `browser_job_${Date.now()}`,
+            projectId: targetProject.id,
+            projectName: targetProject.name,
+            status: 'Failed',
+            progress: 0,
+            currentStepLabel: 'Browser MP4 export interrupted',
+            totalScenes: targetProject.scenes.length,
+            completedScenes: 0,
+            outputFileName: targetProject.outputFileName,
+            providerId: 'prov-webgpu',
+            thumbnails: [],
+            errorMessage: 'Unable to initialize browser video recorder.',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      });
+    });
+  }
+
   async function buildAndRenderProject(params: {
     pName: string;
     pTopic: string;
@@ -402,6 +503,7 @@ export default function App() {
     setStudioMessage('');
 
     try {
+      let scriptData: { scenes: SceneItem[]; outputFileName: string } | null = null;
       const scriptRes = await fetch('/api/scripts/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -418,12 +520,29 @@ export default function App() {
           templateId: params.pTemplateId,
           episodeNumber: params.episodeNumber,
         }),
-      });
-      if (!scriptRes.ok) throw new Error('Script generation failed.');
-      const scriptData = (await scriptRes.json()) as {
-        scenes: SceneItem[];
-        outputFileName: string;
-      };
+      }).catch(() => null);
+
+      if (scriptRes?.ok) {
+        scriptData = (await scriptRes.json()) as {
+          scenes: SceneItem[];
+          outputFileName: string;
+        };
+      } else {
+        scriptData = {
+          scenes: generateScenePlan({
+            topic: params.pTopic,
+            ageGroup: params.pAge,
+            language: params.pLang,
+            durationSec: params.pDur,
+            aspectRatio: params.pRatio,
+            character: char,
+            secondaryCharacter: secChar,
+            twoWayDialogueEnabled: twoWay,
+            templateId: params.pTemplateId,
+          }),
+          outputFileName: buildOutputFileName(params.pName || params.pTopic, params.episodeNumber),
+        };
+      }
 
       const now = new Date().toISOString();
       const projId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -459,27 +578,16 @@ export default function App() {
         updatedAt: now,
       };
 
-      if (params.startRender !== false) {
-        const jobRes = await fetch('/api/jobs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            project: newProject,
-            character: char,
-            secondaryCharacter: twoWay ? secChar : undefined,
-            brandSettings,
-          }),
-        });
-        if (jobRes.ok) {
-          const job = (await jobRes.json()) as RenderJobState;
-          newProject.renderJobId = job.jobId;
-          setJobs((prev) => [job, ...prev]);
-        }
-      }
-
       setProjects((prev) => [newProject, ...prev]);
       setActiveProjectId(newProject.id);
       setActiveSceneIndex(0);
+
+      if (params.startRender !== false) {
+        const startedJob = await enqueueProjectRender(newProject, char, twoWay ? secChar : undefined);
+        if (startedJob) {
+          newProject.renderJobId = startedJob.jobId;
+        }
+      }
 
       if (user) {
         void saveProjectToFirestore(newProject, user.uid).catch(() => {});
@@ -552,26 +660,10 @@ export default function App() {
       : undefined;
     setStudioMessage('');
     try {
-      const res = await fetch('/api/jobs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project: activeProject,
-          character: char,
-          secondaryCharacter: secChar,
-          brandSettings,
-        }),
-      });
-      if (!res.ok) throw new Error('Failed to start FFmpeg render.');
-      const job = (await res.json()) as RenderJobState;
-      setJobs((prev) => [job, ...prev]);
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === activeProject.id
-            ? { ...p, renderJobId: job.jobId, status: job.status }
-            : p
-        )
-      );
+      const job = await enqueueProjectRender(activeProject, char, secChar);
+      if (!job || job.status === 'Failed') {
+        throw new Error('Failed to start MP4 render.');
+      }
       setStudioMessage(`Rendering "${activeProject.name}" into MP4...`);
     } catch (err) {
       setStudioMessage(err instanceof Error ? err.message : 'Render error.');
@@ -582,8 +674,14 @@ export default function App() {
     if (!activeProject) return;
     const scene = activeProject.scenes[sceneIdx];
     if (!scene) return;
-    if (!activeProject.renderJobId) {
-      await handleRenderActiveProject();
+    if (!activeProject.renderJobId || activeProject.renderJobId.startsWith('browser_job_')) {
+      setIsRegeneratingScene(sceneIdx);
+      try {
+        await handleRenderActiveProject();
+        setStudioMessage(`Scene ${sceneIdx + 1} updated and MP4 re-rendered.`);
+      } finally {
+        setIsRegeneratingScene(null);
+      }
       return;
     }
     setIsRegeneratingScene(sceneIdx);
@@ -595,11 +693,14 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ scene }),
         }
-      );
-      if (!res.ok) throw new Error('Scene regeneration failed.');
-      const updatedJob = (await res.json()) as RenderJobState;
-      setJobs((prev) => prev.map((j) => (j.jobId === updatedJob.jobId ? updatedJob : j)));
-      setStudioMessage(`Scene ${sceneIdx + 1} regenerated and stitched cleanly.`);
+      ).catch(() => null);
+      if (res?.ok) {
+        const updatedJob = (await res.json()) as RenderJobState;
+        setJobs((prev) => prev.map((j) => (j.jobId === updatedJob.jobId ? updatedJob : j)));
+        setStudioMessage(`Scene ${sceneIdx + 1} regenerated and stitched cleanly.`);
+      } else {
+        await handleRenderActiveProject();
+      }
     } catch (err) {
       setStudioMessage(err instanceof Error ? err.message : 'Unable to regenerate scene.');
     } finally {
@@ -749,12 +850,15 @@ export default function App() {
     jobId: string,
     action: 'pause' | 'resume' | 'cancel' | 'retry'
   ) => {
+    if (jobId.startsWith('browser_job_')) {
+      return;
+    }
     const res = await fetch(`/api/jobs/${jobId}/control`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
-    });
-    if (res.ok) {
+    }).catch(() => null);
+    if (res?.ok) {
       const updated = (await res.json()) as RenderJobState;
       setJobs((prev) => prev.map((j) => (j.jobId === jobId ? updated : j)));
     }

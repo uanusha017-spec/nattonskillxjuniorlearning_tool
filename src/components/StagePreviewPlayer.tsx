@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
 import { downloadVideoMp4 } from '../lib/downloadVideo.ts';
+import { generateInteractiveCharacterReply } from '../lib/promptEngine.ts';
 import type {
   BrandSettings,
   CharacterProfile,
@@ -24,6 +25,7 @@ import type {
   VideoProject,
   VisemeEvent,
   VisemeState,
+  VoiceStyle,
 } from '../types/studio.ts';
 
 interface Props {
@@ -48,6 +50,7 @@ interface TurnAudioSegment {
 
 interface CachedSceneAudio {
   key: string;
+  mode: 'server' | 'browser_tts';
   audioUrl: string;
   durationSec: number;
   primaryVisemes: VisemeEvent[];
@@ -235,6 +238,8 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioSceneKeyRef = useRef<string>('');
   const rafRef = useRef<number | null>(null);
+  const browserLipIntervalRef = useRef<number | null>(null);
+  const browserPausedRef = useRef<boolean>(false);
   const primaryVisemesRef = useRef<VisemeEvent[]>([]);
   const secondaryVisemesRef = useRef<VisemeEvent[]>([]);
   const turnsRef = useRef<TurnAudioSegment[]>([]);
@@ -260,83 +265,136 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     [project.language, project.voiceStyle, secondaryCharacter?.voiceStyle, hasSecondary, project.ageGroup]
   );
 
+  const buildBrowserFallbackAudio = useCallback(
+    (scene: SceneItem, key: string): CachedSceneAudio => {
+      const turns: TurnAudioSegment[] =
+        hasSecondary && scene.dialogueTurns && scene.dialogueTurns.length > 0
+          ? scene.dialogueTurns.map((t, i) => ({
+              speaker: t.speaker,
+              startSec: i * 4,
+              endSec: (i + 1) * 4,
+              textEn: t.textEn,
+              textKn: t.textKn,
+              keyword: t.keyword,
+              visemes: [],
+            }))
+          : [
+              {
+                speaker: 'primary',
+                startSec: 0,
+                endSec: scene.durationSec,
+                textEn: scene.narrationEn,
+                textKn: scene.narrationKn,
+                keyword: scene.subtitleKeyword,
+                visemes: [],
+              },
+            ];
+      return {
+        key,
+        mode: 'browser_tts',
+        audioUrl: '',
+        durationSec: scene.durationSec,
+        primaryVisemes: [],
+        secondaryVisemes: [],
+        turns,
+      };
+    },
+    [hasSecondary]
+  );
+
   const fetchSceneAudio = useCallback(
     async (scene: SceneItem): Promise<CachedSceneAudio> => {
       const key = sceneCacheKey(scene);
       const cached = ttsCacheRef.current.get(key);
       if (cached) return cached;
 
-      if (hasSecondary && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
-        const res = await fetch('/api/tts/dialogue', {
+      try {
+        if (hasSecondary && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
+          const res = await fetch('/api/tts/dialogue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              turns: scene.dialogueTurns,
+              language: project.language,
+              primaryVoiceStyle: project.voiceStyle,
+              secondaryVoiceStyle: secondaryCharacter.voiceStyle,
+              ageGroup: project.ageGroup,
+            }),
+          });
+          if (!res.ok) throw new Error('Server TTS unavailable');
+          const data = (await res.json()) as {
+            audioUrl: string;
+            durationSec: number;
+            turns: TurnAudioSegment[];
+            primaryVisemes: VisemeEvent[];
+            secondaryVisemes: VisemeEvent[];
+          };
+          const record: CachedSceneAudio = {
+            key,
+            mode: 'server',
+            audioUrl: data.audioUrl,
+            durationSec: data.durationSec,
+            primaryVisemes: data.primaryVisemes,
+            secondaryVisemes: data.secondaryVisemes,
+            turns: data.turns,
+          };
+          ttsCacheRef.current.set(key, record);
+          return record;
+        }
+
+        const res = await fetch('/api/tts/speak', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            turns: scene.dialogueTurns,
+            narrationEn: scene.narrationEn,
+            narrationKn: scene.narrationKn,
             language: project.language,
-            primaryVoiceStyle: project.voiceStyle,
-            secondaryVoiceStyle: secondaryCharacter.voiceStyle,
+            voiceStyle: project.voiceStyle,
             ageGroup: project.ageGroup,
           }),
         });
-        if (!res.ok) throw new Error('Dialogue TTS failed');
+        if (!res.ok) throw new Error('Server TTS unavailable');
         const data = (await res.json()) as {
           audioUrl: string;
           durationSec: number;
-          turns: TurnAudioSegment[];
-          primaryVisemes: VisemeEvent[];
-          secondaryVisemes: VisemeEvent[];
+          visemes: VisemeEvent[];
         };
         const record: CachedSceneAudio = {
           key,
+          mode: 'server',
           audioUrl: data.audioUrl,
           durationSec: data.durationSec,
-          primaryVisemes: data.primaryVisemes,
-          secondaryVisemes: data.secondaryVisemes,
-          turns: data.turns,
+          primaryVisemes: data.visemes,
+          secondaryVisemes: [],
+          turns: [
+            {
+              speaker: 'primary',
+              startSec: 0,
+              endSec: data.durationSec,
+              textEn: scene.narrationEn,
+              textKn: scene.narrationKn,
+              keyword: scene.subtitleKeyword,
+              visemes: data.visemes,
+            },
+          ],
         };
         ttsCacheRef.current.set(key, record);
         return record;
+      } catch {
+        const fallback = buildBrowserFallbackAudio(scene, key);
+        ttsCacheRef.current.set(key, fallback);
+        return fallback;
       }
-
-      const res = await fetch('/api/tts/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          narrationEn: scene.narrationEn,
-          narrationKn: scene.narrationKn,
-          language: project.language,
-          voiceStyle: project.voiceStyle,
-          ageGroup: project.ageGroup,
-        }),
-      });
-      if (!res.ok) throw new Error('TTS failed');
-      const data = (await res.json()) as {
-        audioUrl: string;
-        durationSec: number;
-        visemes: VisemeEvent[];
-      };
-      const record: CachedSceneAudio = {
-        key,
-        audioUrl: data.audioUrl,
-        durationSec: data.durationSec,
-        primaryVisemes: data.visemes,
-        secondaryVisemes: [],
-        turns: [
-          {
-            speaker: 'primary',
-            startSec: 0,
-            endSec: data.durationSec,
-            textEn: scene.narrationEn,
-            textKn: scene.narrationKn,
-            keyword: scene.subtitleKeyword,
-            visemes: data.visemes,
-          },
-        ],
-      };
-      ttsCacheRef.current.set(key, record);
-      return record;
     },
-    [hasSecondary, project.ageGroup, project.language, project.voiceStyle, sceneCacheKey, secondaryCharacter]
+    [
+      buildBrowserFallbackAudio,
+      hasSecondary,
+      project.ageGroup,
+      project.language,
+      project.voiceStyle,
+      sceneCacheKey,
+      secondaryCharacter,
+    ]
   );
 
   // Pre-warm all scenes automatically so clicking Play immediately plays voiceover
@@ -353,7 +411,8 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           count += 1;
           if (!cancelled) setAudioReadyCount(count);
         } catch {
-          // Keep pre-warming remaining scenes
+          count += 1;
+          if (!cancelled) setAudioReadyCount(count);
         }
       }
     })();
@@ -367,6 +426,10 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     if (rafRef.current) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+    if (browserLipIntervalRef.current) {
+      window.clearInterval(browserLipIntervalRef.current);
+      browserLipIntervalRef.current = null;
     }
   };
 
@@ -388,6 +451,10 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       audioRef.current.src = '';
       audioRef.current = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    browserPausedRef.current = false;
     loadedAudioSceneKeyRef.current = '';
     resetMouths();
     setActiveTurn(null);
@@ -416,6 +483,111 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     }
   }, []);
 
+  const speakBrowserTurns = useCallback(
+    (
+      turns: TurnAudioSegment[],
+      isCancelled: () => boolean,
+      onAllComplete: () => void
+    ) => {
+      if (typeof window === 'undefined' || !window.speechSynthesis) {
+        if (typeof window !== 'undefined') {
+          const win: Window = window;
+          timerRef.current = win.setTimeout(onAllComplete, 3200);
+        }
+        return;
+      }
+
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const voices = synth.getVoices();
+      const visemeCycle: VisemeState[] = ['wide_ah', 'mid_e', 'round_o', 'closed', 'wide_ah', 'mid_e'];
+
+      const pickBrowserVoice = (langCode: string, style: VoiceStyle) => {
+        const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(langCode));
+        if (matching.length === 0) return voices[0] || null;
+        if (style === 'Friendly Male Teacher' && matching.length > 1) return matching[1];
+        return matching[0];
+      };
+
+      const speakIndex = (idx: number) => {
+        if (isCancelled()) return;
+        if (idx >= turns.length) {
+          stopSyncRaf();
+          resetMouths();
+          timerRef.current = window.setTimeout(onAllComplete, 350);
+          return;
+        }
+
+        const turn = turns[idx];
+        setActiveTurn(turn);
+
+        const textToSpeak =
+          project.language === 'Kannada'
+            ? turn.textKn || turn.textEn
+            : project.language === 'English + Kannada' && turn.textKn
+              ? `${turn.textEn}. ${turn.textKn}`
+              : turn.textEn;
+
+        const utt = new SpeechSynthesisUtterance(textToSpeak);
+        const langCode = project.language === 'Kannada' ? 'kn' : 'en';
+        const style =
+          turn.speaker === 'secondary' && secondaryCharacter
+            ? secondaryCharacter.voiceStyle
+            : project.voiceStyle;
+        const chosenVoice = pickBrowserVoice(langCode, style);
+        if (chosenVoice) utt.voice = chosenVoice;
+        utt.lang = project.language === 'Kannada' ? 'kn-IN' : 'en-IN';
+        utt.volume = voiceEnabled ? 1 : 0;
+        utt.pitch = turn.speaker === 'secondary' ? 1.15 : 1.02;
+        utt.rate = project.ageGroup === '4-6' ? 0.92 : 0.98;
+
+        let tick = 0;
+        stopSyncRaf();
+        browserLipIntervalRef.current = window.setInterval(() => {
+          if (isCancelled() || browserPausedRef.current) return;
+          tick += 1;
+          const v = visemeCycle[tick % visemeCycle.length];
+          const bob = Math.sin(tick * 1.3) * 2.5;
+          if (turn.speaker === 'secondary') {
+            setPrimaryViseme('smile');
+            setPrimaryBobPx(0);
+            setSecondaryViseme(v);
+            setSecondaryBobPx(bob);
+          } else {
+            setSecondaryViseme('smile');
+            setSecondaryBobPx(0);
+            setPrimaryViseme(v);
+            setPrimaryBobPx(bob);
+          }
+        }, 125);
+
+        utt.onboundary = () => {
+          if (isCancelled() || browserPausedRef.current) return;
+          tick += 1;
+          const v = visemeCycle[tick % visemeCycle.length];
+          if (turn.speaker === 'secondary') setSecondaryViseme(v);
+          else setPrimaryViseme(v);
+        };
+
+        utt.onend = () => {
+          stopSyncRaf();
+          resetMouths();
+          speakIndex(idx + 1);
+        };
+        utt.onerror = () => {
+          stopSyncRaf();
+          resetMouths();
+          speakIndex(idx + 1);
+        };
+
+        synth.speak(utt);
+      };
+
+      speakIndex(0);
+    },
+    [project.ageGroup, project.language, project.voiceStyle, secondaryCharacter, voiceEnabled]
+  );
+
   // Playback controller supporting instant Play, true Pause/Resume, and automatic scene advance
   useEffect(() => {
     if (viewMode !== 'interactive') return;
@@ -428,6 +600,10 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       }
       if (audioRef.current && !audioRef.current.paused) {
         audioRef.current.pause();
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+        browserPausedRef.current = true;
+        window.speechSynthesis.pause();
       }
       resetMouths();
       return;
@@ -466,13 +642,37 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       return;
     }
 
-    // Otherwise load & play current scene
+    if (
+      browserPausedRef.current &&
+      loadedAudioSceneKeyRef.current === `browser_${targetKey}` &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      window.speechSynthesis.paused
+    ) {
+      browserPausedRef.current = false;
+      window.speechSynthesis.resume();
+      const visemeCycle: VisemeState[] = ['wide_ah', 'mid_e', 'round_o', 'closed'];
+      let t = 0;
+      browserLipIntervalRef.current = window.setInterval(() => {
+        t += 1;
+        setPrimaryViseme(visemeCycle[t % visemeCycle.length]);
+        setPrimaryBobPx(Math.sin(t) * 2.5);
+      }, 130);
+      return;
+    }
+
     hardStopAudio();
 
     const startSceneSpeech = async () => {
       try {
         const data = await fetchSceneAudio(currentScene);
         if (cancelled) return;
+
+        if (data.mode === 'browser_tts') {
+          loadedAudioSceneKeyRef.current = `browser_${targetKey}`;
+          speakBrowserTurns(data.turns, () => cancelled, advanceToNext);
+          return;
+        }
 
         primaryVisemesRef.current = data.primaryVisemes;
         secondaryVisemesRef.current = data.secondaryVisemes;
@@ -493,19 +693,16 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           timerRef.current = window.setTimeout(advanceToNext, 350);
         };
         audio.onerror = () => {
-          timerRef.current = window.setTimeout(
-            advanceToNext,
-            Math.max(2500, currentScene.durationSec * 1000)
-          );
+          loadedAudioSceneKeyRef.current = `browser_${targetKey}`;
+          speakBrowserTurns(data.turns, () => cancelled, advanceToNext);
         };
 
         await audio.play();
       } catch {
         if (cancelled) return;
-        timerRef.current = window.setTimeout(
-          advanceToNext,
-          Math.max(2500, currentScene.durationSec * 1000)
-        );
+        const fallback = buildBrowserFallbackAudio(currentScene, targetKey);
+        loadedAudioSceneKeyRef.current = `browser_${targetKey}`;
+        speakBrowserTurns(fallback.turns, () => cancelled, advanceToNext);
       }
     };
 
@@ -526,6 +723,8 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     currentScene,
     project.scenes.length,
     fetchSceneAudio,
+    buildBrowserFallbackAudio,
+    speakBrowserTurns,
     sceneCacheKey,
     hardStopAudio,
     syncLipFrame,
@@ -559,27 +758,44 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     setChatInput('');
 
     try {
-      const res = await fetch('/api/interact/reply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: clean,
-          topic: project.topic,
-          characterName: character.name,
-          ageGroup: project.ageGroup,
-          language: project.language,
-          voiceStyle: project.voiceStyle,
-        }),
-      });
-      if (!res.ok) throw new Error('Unable to generate character reply.');
-      const data = (await res.json()) as {
+      let data: {
         replyEn: string;
         replyKn: string;
         keyword: string;
-        audioUrl: string;
-        durationSec: number;
-        visemes: VisemeEvent[];
-      };
+        audioUrl?: string;
+        durationSec?: number;
+        visemes?: VisemeEvent[];
+      } | null = null;
+
+      try {
+        const res = await fetch('/api/interact/reply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            topic: project.topic,
+            characterName: character.name,
+            ageGroup: project.ageGroup,
+            language: project.language,
+            voiceStyle: project.voiceStyle,
+          }),
+        });
+        if (res.ok) {
+          data = await res.json();
+        }
+      } catch {
+        // Fallback locally below
+      }
+
+      if (!data) {
+        const localReply = generateInteractiveCharacterReply({
+          userMessage: clean,
+          topic: project.topic,
+          characterName: character.name,
+          ageGroup: project.ageGroup,
+        });
+        data = localReply;
+      }
 
       setLiveReply({
         question: clean,
@@ -589,34 +805,37 @@ export const StagePreviewPlayer: React.FC<Props> = ({
         speakerName: character.name,
       });
 
-      primaryVisemesRef.current = data.visemes;
-      secondaryVisemesRef.current = [];
-      turnsRef.current = [
-        {
-          speaker: 'primary',
-          startSec: 0,
-          endSec: data.durationSec,
-          textEn: data.replyEn,
-          textKn: data.replyKn,
-          keyword: data.keyword,
-          visemes: data.visemes,
-        },
-      ];
-
-      const audio = new Audio(data.audioUrl);
-      audio.muted = !voiceEnabled;
-      audioRef.current = audio;
-      loadedAudioSceneKeyRef.current = `live_${Date.now()}`;
-
-      audio.onplay = () => {
-        stopSyncRaf();
-        rafRef.current = window.requestAnimationFrame(syncLipFrame);
+      const turnObj: TurnAudioSegment = {
+        speaker: 'primary',
+        startSec: 0,
+        endSec: data.durationSec || 5,
+        textEn: data.replyEn,
+        textKn: data.replyKn,
+        keyword: data.keyword,
+        visemes: data.visemes || [],
       };
-      audio.onended = () => {
-        stopSyncRaf();
-        resetMouths();
-      };
-      await audio.play();
+      turnsRef.current = [turnObj];
+
+      if (data.audioUrl && data.visemes) {
+        primaryVisemesRef.current = data.visemes;
+        secondaryVisemesRef.current = [];
+        const audio = new Audio(data.audioUrl);
+        audio.muted = !voiceEnabled;
+        audioRef.current = audio;
+        loadedAudioSceneKeyRef.current = `live_${Date.now()}`;
+
+        audio.onplay = () => {
+          stopSyncRaf();
+          rafRef.current = window.requestAnimationFrame(syncLipFrame);
+        };
+        audio.onended = () => {
+          stopSyncRaf();
+          resetMouths();
+        };
+        await audio.play();
+      } else {
+        speakBrowserTurns([turnObj], () => false, () => {});
+      }
     } catch {
       // Non-blocking error
     } finally {
