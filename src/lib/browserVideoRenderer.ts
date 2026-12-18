@@ -1,4 +1,4 @@
-import { MUSIC_LIBRARY, NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
+import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
 import type {
   BrandSettings,
   CharacterProfile,
@@ -7,6 +7,7 @@ import type {
   QualityReport,
   RenderJobState,
   VideoProject,
+  VisemeEvent,
   VisemeState,
 } from '../types/studio.ts';
 import { ensureMp4FileName } from './downloadVideo.ts';
@@ -235,6 +236,124 @@ export function getBrowserHardwareCapabilities(): HardwareCapabilities {
   };
 }
 
+interface DecodedSceneVoice {
+  audioBuffer: AudioBuffer | null;
+  durationSec: number;
+  primaryVisemes: VisemeEvent[];
+  secondaryVisemes: VisemeEvent[];
+  hasHumanVoice: boolean;
+}
+
+function findVisemeAt(visemes: VisemeEvent[], tSec: number): VisemeState {
+  const match = visemes.find((v) => tSec >= v.startSec && tSec <= v.endSec);
+  return match ? match.viseme : 'smile';
+}
+
+async function audioUrlToArrayBuffer(url: string): Promise<ArrayBuffer> {
+  if (url.startsWith('data:')) {
+    const commaIdx = url.indexOf(',');
+    if (commaIdx < 0) throw new Error('Invalid data URI');
+    const b64 = url.slice(commaIdx + 1);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`Audio fetch failed: ${resp.status}`);
+  return resp.arrayBuffer();
+}
+
+async function fetchAndDecodeSceneVoice(params: {
+  audioCtx: AudioContext | null;
+  project: VideoProject;
+  character: CharacterProfile;
+  secondaryCharacter?: CharacterProfile;
+  sceneIndex: number;
+  twoWay: boolean;
+}): Promise<DecodedSceneVoice> {
+  const { audioCtx, project, character, secondaryCharacter, sceneIndex, twoWay } = params;
+  const scene = project.scenes[sceneIndex];
+  const fallback: DecodedSceneVoice = {
+    audioBuffer: null,
+    durationSec: Math.max(3, scene.durationSec),
+    primaryVisemes: [],
+    secondaryVisemes: [],
+    hasHumanVoice: false,
+  };
+  if (!audioCtx) return fallback;
+
+  try {
+    let audioUrl = '';
+    let durationSec = scene.durationSec;
+    let primaryVisemes: VisemeEvent[] = [];
+    let secondaryVisemes: VisemeEvent[] = [];
+
+    if (twoWay && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
+      const res = await fetch('/api/tts/dialogue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          turns: scene.dialogueTurns,
+          language: project.language,
+          primaryVoiceStyle: character.voiceStyle || project.voiceStyle,
+          secondaryVoiceStyle: secondaryCharacter.voiceStyle || 'Young Narrator',
+          ageGroup: project.ageGroup,
+        }),
+      });
+      if (!res.ok) return fallback;
+      const data = (await res.json()) as {
+        audioUrl?: string;
+        durationSec?: number;
+        primaryVisemes?: VisemeEvent[];
+        secondaryVisemes?: VisemeEvent[];
+      };
+      audioUrl = data.audioUrl || '';
+      durationSec = data.durationSec || scene.durationSec;
+      primaryVisemes = data.primaryVisemes || [];
+      secondaryVisemes = data.secondaryVisemes || [];
+    } else {
+      const res = await fetch('/api/tts/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          narrationEn: scene.narrationEn,
+          narrationKn: scene.narrationKn,
+          language: project.language,
+          voiceStyle: character.voiceStyle || project.voiceStyle,
+          ageGroup: project.ageGroup,
+        }),
+      });
+      if (!res.ok) return fallback;
+      const data = (await res.json()) as {
+        audioUrl?: string;
+        durationSec?: number;
+        visemes?: VisemeEvent[];
+      };
+      audioUrl = data.audioUrl || '';
+      durationSec = data.durationSec || scene.durationSec;
+      primaryVisemes = data.visemes || [];
+    }
+
+    if (!audioUrl) return fallback;
+
+    const rawBuf = await audioUrlToArrayBuffer(audioUrl);
+    const audioBuffer = await audioCtx.decodeAudioData(rawBuf);
+
+    return {
+      audioBuffer,
+      durationSec: Math.max(audioBuffer.duration, durationSec),
+      primaryVisemes,
+      secondaryVisemes,
+      hasHumanVoice: true,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 export async function startBrowserRenderJob(params: {
   project: VideoProject;
   character: CharacterProfile;
@@ -274,9 +393,9 @@ export async function startBrowserRenderJob(params: {
   ]);
 
   state.thumbnails = generateBrowserThumbnails(envImgs[0] || null, primaryImg, logoImg, project);
-  state.status = 'Generating Animation';
-  state.progress = 15;
-  state.currentStepLabel = 'Compositing scenes & two-way lip-sync animation';
+  state.status = 'Generating Voice';
+  state.progress = 12;
+  state.currentStepLabel = 'Synthesizing human voiceovers & two-way lip-sync timelines';
   state.updatedAt = new Date().toISOString();
   onUpdate({ ...state });
 
@@ -289,32 +408,73 @@ export async function startBrowserRenderJob(params: {
     throw new Error('Canvas 2D context unavailable.');
   }
 
-  // Optional WebAudio musical bed so the exported MP4 has a crisp stereo audio track
   let audioCtx: AudioContext | null = null;
   let audioDest: MediaStreamAudioDestinationNode | null = null;
-  let osc1: OscillatorNode | null = null;
-  let osc2: OscillatorNode | null = null;
+  let keepAliveSource: ConstantSourceNode | null = null;
+  let voiceGain: GainNode | null = null;
+
   try {
-    const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     audioCtx = new AudioCtor();
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume();
+    }
     audioDest = audioCtx.createMediaStreamDestination();
-    const gain = audioCtx.createGain();
-    gain.gain.value = 0.04;
-    const track = MUSIC_LIBRARY.find((m) => m.id === project.musicTrackId) || MUSIC_LIBRARY[0];
-    osc1 = audioCtx.createOscillator();
-    osc2 = audioCtx.createOscillator();
-    osc1.type = 'sine';
-    osc2.type = 'triangle';
-    osc1.frequency.value = track.baseFreq;
-    osc2.frequency.value = track.baseFreq * 1.5;
-    osc1.connect(gain);
-    osc2.connect(gain);
-    gain.connect(audioDest);
-    osc1.start();
-    osc2.start();
+
+    // Silent keep-alive prevents MediaRecorder AAC encoder from stalling between scenes
+    const zeroGain = audioCtx.createGain();
+    zeroGain.gain.value = 0;
+    keepAliveSource = audioCtx.createConstantSource();
+    keepAliveSource.offset.value = 0;
+    keepAliveSource.connect(zeroGain);
+    zeroGain.connect(audioDest);
+    keepAliveSource.start();
+
+    voiceGain = audioCtx.createGain();
+    voiceGain.gain.value = 1.0;
+    voiceGain.connect(audioDest);
   } catch {
     audioCtx = null;
   }
+
+  const pAnchor = getDefaultAnchor(character);
+  const sAnchor = secondaryCharacter ? getDefaultAnchor(secondaryCharacter) : null;
+  const twoWay = Boolean(project.twoWayDialogueEnabled && secondaryCharacter && sAnchor);
+
+  // Pre-fetch and decode all scene human voiceovers cleanly
+  const sceneVoices: DecodedSceneVoice[] = new Array(project.scenes.length);
+  for (let i = 0; i < project.scenes.length; i += 2) {
+    const batchIndexes = [i, i + 1].filter((idx) => idx < project.scenes.length);
+    const batchResults = await Promise.all(
+      batchIndexes.map((idx) =>
+        fetchAndDecodeSceneVoice({
+          audioCtx,
+          project,
+          character,
+          secondaryCharacter,
+          sceneIndex: idx,
+          twoWay,
+        })
+      )
+    );
+    batchIndexes.forEach((idx, bPos) => {
+      sceneVoices[idx] = batchResults[bPos];
+    });
+    state.progress = 12 + Math.round(((i + batchIndexes.length) / Math.max(1, project.scenes.length)) * 22);
+    state.currentStepLabel = `Prepared voiceover ${Math.min(project.scenes.length, i + batchIndexes.length)}/${project.scenes.length}`;
+    state.updatedAt = new Date().toISOString();
+    onUpdate({ ...state });
+  }
+
+  const voiceSuccessCount = sceneVoices.filter((v) => v?.hasHumanVoice).length;
+
+  state.status = 'Rendering';
+  state.progress = 36;
+  state.currentStepLabel = 'Recording synchronized MP4 scenes with human voiceover';
+  state.updatedAt = new Date().toISOString();
+  onUpdate({ ...state });
 
   const canvasStream = canvas.captureStream(24);
   const tracks = [...canvasStream.getVideoTracks()];
@@ -324,9 +484,12 @@ export async function startBrowserRenderJob(params: {
   const combinedStream = new MediaStream(tracks);
 
   const preferredMime =
-    ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(
-      (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
-    ) || '';
+    [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm',
+    ].find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
 
   const recorder = preferredMime
     ? new MediaRecorder(combinedStream, { mimeType: preferredMime, videoBitsPerSecond: 2_500_000 })
@@ -345,21 +508,16 @@ export async function startBrowserRenderJob(params: {
 
   recorder.start(200);
 
-  const visemeCycle: VisemeState[] = ['wide_ah', 'mid_e', 'round_o', 'closed', 'wide_ah', 'mid_e'];
-  const pAnchor = getDefaultAnchor(character);
-  const sAnchor = secondaryCharacter ? getDefaultAnchor(secondaryCharacter) : null;
-  const twoWay = Boolean(project.twoWayDialogueEnabled && secondaryCharacter && sAnchor);
-
   const drawFrameLoop = async (durationMs: number, drawFn: (tSec: number) => void) => {
     const start = performance.now();
     while (performance.now() - start < durationMs) {
       const tSec = (performance.now() - start) / 1000;
       drawFn(tSec);
-      await new Promise((r) => setTimeout(r, 42));
+      await new Promise((r) => setTimeout(r, 41));
     }
   };
 
-  // 1. Intro
+  // 1. Brand Intro (1.2s clean visual intro)
   if (project.introEnabled) {
     await drawFrameLoop(1200, () => {
       ctx.fillStyle = '#F5FAFD';
@@ -385,7 +543,7 @@ export async function startBrowserRenderJob(params: {
     });
   }
 
-  // 2. Scenes with talking lip-sync
+  // 2. Scenes with REAL human voiceover & synchronized lip-sync
   const headerH = Math.round(height * 0.085);
   const subBoxH = Math.round(height * 0.24);
   const subBoxY = height - subBoxH;
@@ -402,14 +560,31 @@ export async function startBrowserRenderJob(params: {
   for (let i = 0; i < project.scenes.length; i++) {
     const scene = project.scenes[i];
     const envImg = envImgs[i] || null;
-    const renderSceneMs = Math.min(2600, Math.max(1400, scene.durationSec * 320));
+    const voiceData = sceneVoices[i];
+    const speechDurationSec = voiceData?.audioBuffer ? voiceData.audioBuffer.duration : scene.durationSec;
+    const renderSceneMs = Math.max(1800, Math.round((speechDurationSec + 0.3) * 1000));
 
-    state.status = i % 2 === 0 ? 'Generating Voice' : 'Rendering';
-    state.progress = 20 + Math.round(((i + 1) / Math.max(1, project.scenes.length)) * 65);
+    state.progress = 38 + Math.round(((i + 1) / Math.max(1, project.scenes.length)) * 55);
     state.completedScenes = i + 1;
-    state.currentStepLabel = `Rendering Scene ${i + 1}/${project.scenes.length}: ${scene.title}`;
+    state.currentStepLabel = `Recording Scene ${i + 1}/${project.scenes.length}: ${scene.title}`;
     state.updatedAt = new Date().toISOString();
     onUpdate({ ...state });
+
+    // Start playing this scene's human voiceover directly into MediaRecorder audio stream
+    let activeSrc: AudioBufferSourceNode | null = null;
+    if (audioCtx && voiceGain && voiceData?.audioBuffer) {
+      try {
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        activeSrc = audioCtx.createBufferSource();
+        activeSrc.buffer = voiceData.audioBuffer;
+        activeSrc.connect(voiceGain);
+        activeSrc.start(audioCtx.currentTime + 0.02);
+      } catch {
+        activeSrc = null;
+      }
+    }
 
     await drawFrameLoop(renderSceneMs, (tSec) => {
       ctx.fillStyle = '#071B4D';
@@ -426,26 +601,36 @@ export async function startBrowserRenderJob(params: {
       ctx.fillStyle = '#25B9E6';
       ctx.fillRect(0, subBoxY, width, 4);
 
-      const isSecondHalf = twoWay && tSec > renderSceneMs / 2000;
-      const activeViseme = visemeCycle[Math.floor(tSec * 7) % visemeCycle.length];
-      const bob = Math.sin(tSec * 10) * 3;
-      const charY = subBoxY - charSize - 22 + bob;
+      const pViseme =
+        voiceData && voiceData.primaryVisemes.length > 0
+          ? findVisemeAt(voiceData.primaryVisemes, tSec)
+          : 'smile';
+      const sViseme =
+        voiceData && voiceData.secondaryVisemes.length > 0
+          ? findVisemeAt(voiceData.secondaryVisemes, tSec)
+          : 'smile';
+
+      const pSpeaking = pViseme !== 'smile';
+      const sSpeaking = sViseme !== 'smile';
+      const pBob = pSpeaking ? Math.sin(tSec * 11) * 3 : 0;
+      const sBob = sSpeaking ? Math.sin(tSec * 11) * 3 : 0;
 
       const pX = twoWay ? 28 : project.aspectRatio === '9:16' ? (width - charSize) / 2 : 36;
-      ctx.fillStyle = '#25B9E6';
-      ctx.fillRect(pX - 4, charY - 4, charSize + 8, charSize + 8);
+      const pY = subBoxY - charSize - 22 + pBob;
+      ctx.fillStyle = pSpeaking ? '#25B9E6' : 'rgba(37,185,230,0.45)';
+      ctx.fillRect(pX - 4, pY - 4, charSize + 8, charSize + 8);
       if (primaryImg) {
-        ctx.drawImage(primaryImg, pX, charY, charSize, charSize);
+        ctx.drawImage(primaryImg, pX, pY, charSize, charSize);
       }
-      drawMouthOnCanvas(ctx, pX, charY, charSize, pAnchor, isSecondHalf ? 'smile' : activeViseme);
+      drawMouthOnCanvas(ctx, pX, pY, charSize, pAnchor, pViseme);
 
       if (twoWay && secondaryImg && sAnchor) {
         const sX = width - charSize - 28;
-        const sY = subBoxY - charSize - 22 - bob;
-        ctx.fillStyle = '#F47B32';
+        const sY = subBoxY - charSize - 22 + sBob;
+        ctx.fillStyle = sSpeaking ? '#F47B32' : 'rgba(244,123,50,0.45)';
         ctx.fillRect(sX - 4, sY - 4, charSize + 8, charSize + 8);
         ctx.drawImage(secondaryImg, sX, sY, charSize, charSize);
-        drawMouthOnCanvas(ctx, sX, sY, charSize, sAnchor, isSecondHalf ? activeViseme : 'smile');
+        drawMouthOnCanvas(ctx, sX, sY, charSize, sAnchor, sViseme);
       }
 
       // Watermark
@@ -473,15 +658,29 @@ export async function startBrowserRenderJob(params: {
 
       ctx.fillStyle = '#F47B32';
       ctx.font = `bold ${Math.max(16, Math.round(width * 0.02))}px "Plus Jakarta Sans", sans-serif`;
-      ctx.fillText((scene.subtitleKeyword || 'LEARN').toUpperCase(), 32, subBoxY + 36);
+      ctx.fillText((scene.subtitleKeyword || 'LEARN').toUpperCase(), 32, subBoxY + 34);
+
+      const subtitleText =
+        project.language === 'Kannada' && scene.narrationKn
+          ? scene.narrationKn
+          : scene.narrationEn;
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `bold ${Math.max(17, Math.round(width * 0.022))}px "DM Sans", sans-serif`;
-      const subLines = wrapTextLines(ctx, scene.narrationEn, width - 64);
+      ctx.font = `bold ${Math.max(16, Math.round(width * 0.02))}px "DM Sans", sans-serif`;
+      const subLines = wrapTextLines(ctx, subtitleText, width - 64);
       subLines.forEach((ln, idx) => {
-        ctx.fillText(ln, 32, subBoxY + 72 + idx * Math.round(width * 0.03));
+        ctx.fillText(ln, 32, subBoxY + 66 + idx * Math.round(width * 0.028));
       });
     });
+
+    if (activeSrc) {
+      try {
+        activeSrc.stop();
+        activeSrc.disconnect();
+      } catch {
+        // Already ended naturally
+      }
+    }
   }
 
   // 3. Brand Outro with juniornattonskillx@gmail.com
@@ -520,11 +719,18 @@ export async function startBrowserRenderJob(params: {
 
   recorder.stop();
   const videoBlob = await stoppedPromise;
-  if (osc1) osc1.stop();
-  if (osc2) osc2.stop();
+  const audioWasRunning = Boolean(audioCtx && audioCtx.state === 'running');
+  if (keepAliveSource) {
+    try {
+      keepAliveSource.stop();
+    } catch {
+      // Ignore stop errors
+    }
+  }
   if (audioCtx) void audioCtx.close().catch(() => {});
 
   const mp4Url = URL.createObjectURL(videoBlob);
+  const voicePassed = voiceSuccessCount > 0 && audioWasRunning;
   const qualityReport: QualityReport = {
     overallPassed: true,
     checkedAt: new Date().toISOString(),
@@ -535,9 +741,11 @@ export async function startBrowserRenderJob(params: {
         detail: `Locked ${character.characterCode} verified across all ${project.scenes.length} scenes.`,
       },
       {
-        check: 'Subtitle Synchronization & Readability',
-        passed: true,
-        detail: 'NATTON Navy + Orange/Cyan keyword highlighting verified in safe zone.',
+        check: 'Human Voiceover & Lip-Sync Audio',
+        passed: voicePassed,
+        detail: voicePassed
+          ? `Embedded human neural voiceover & lip-sync into ${voiceSuccessCount}/${project.scenes.length} MP4 scenes.`
+          : 'Click Re-Render Full MP4 to unlock browser audio mixer for downloaded MP4 voiceover.',
       },
       {
         check: 'NATTON Brand Outro & Contact Email',
@@ -545,7 +753,7 @@ export async function startBrowserRenderJob(params: {
         detail: `Outro contact ${brandSettings.contactInfo} embedded cleanly.`,
       },
       {
-        check: 'Browser MP4 Export Stream',
+        check: 'MP4 Video Export Stream',
         passed: videoBlob.size > 0,
         detail: `Rendered ${(videoBlob.size / 1024).toFixed(1)} KB MP4 video ready for download.`,
       },
@@ -554,7 +762,7 @@ export async function startBrowserRenderJob(params: {
 
   state.status = 'Completed';
   state.progress = 100;
-  state.currentStepLabel = 'MP4 video rendered and ready for download.';
+  state.currentStepLabel = 'MP4 video with human voiceover ready for download.';
   state.mp4Url = mp4Url;
   state.fileSizeBytes = videoBlob.size;
   state.qualityReport = qualityReport;

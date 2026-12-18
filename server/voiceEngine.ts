@@ -130,55 +130,63 @@ async function synthesizeSingleSegment(params: {
   mp3Path: string;
 }): Promise<{ words: WordTiming[] }> {
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(params.voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
-    wordBoundaryEnabled: true,
-  });
+  try {
+    await tts.setMetadata(params.voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+      wordBoundaryEnabled: true,
+    });
 
-  const { audioStream, metadataStream } = tts.toStream(params.text, {
-    rate: params.ratePct,
-  });
+    const { audioStream, metadataStream } = tts.toStream(params.text, {
+      rate: params.ratePct,
+    });
 
-  const chunks: Buffer[] = [];
-  const words: WordTiming[] = [];
+    const chunks: Buffer[] = [];
+    const words: WordTiming[] = [];
 
-  audioStream.on('data', (chunk: Buffer) => {
-    chunks.push(chunk);
-  });
+    audioStream.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
 
-  metadataStream?.on('data', (raw: Buffer | string) => {
-    try {
-      const parsed = JSON.parse(raw.toString()) as {
-        Metadata?: Array<{
-          Type?: string;
-          Data?: { Offset?: number; Duration?: number; text?: { Text?: string } };
-        }>;
-      };
-      for (const item of parsed.Metadata || []) {
-        if (item.Type === 'WordBoundary' && item.Data) {
-          const startSec = (item.Data.Offset || 0) / 10_000_000;
-          const durSec = Math.max(0.08, (item.Data.Duration || 1_200_000) / 10_000_000);
-          words.push({
-            text: item.Data.text?.Text || '',
-            startSec,
-            endSec: startSec + durSec,
-          });
+    metadataStream?.on('data', (raw: Buffer | string) => {
+      try {
+        const parsed = JSON.parse(raw.toString()) as {
+          Metadata?: Array<{
+            Type?: string;
+            Data?: { Offset?: number; Duration?: number; text?: { Text?: string } };
+          }>;
+        };
+        for (const item of parsed.Metadata || []) {
+          if (item.Type === 'WordBoundary' && item.Data) {
+            const startSec = (item.Data.Offset || 0) / 10_000_000;
+            const durSec = Math.max(0.08, (item.Data.Duration || 1_200_000) / 10_000_000);
+            words.push({
+              text: item.Data.text?.Text || '',
+              startSec,
+              endSec: startSec + durSec,
+            });
+          }
         }
+      } catch {
+        // Ignore partial metadata frames
       }
-    } catch {
-      // Ignore partial metadata frames
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      audioStream.on('end', () => resolve());
+      audioStream.on('error', (err: Error) => reject(err));
+    });
+
+    if (chunks.length === 0) {
+      throw new Error('Empty audio stream returned by TTS.');
     }
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    audioStream.on('end', () => resolve());
-    audioStream.on('error', (err: Error) => reject(err));
-  });
-
-  if (chunks.length === 0) {
-    throw new Error('Empty audio stream returned by TTS.');
+    fs.writeFileSync(params.mp3Path, Buffer.concat(chunks));
+    return { words };
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // Ignore close error
+    }
   }
-  fs.writeFileSync(params.mp3Path, Buffer.concat(chunks));
-  return { words };
 }
 
 async function getAudioDurationSec(filePath: string): Promise<number> {

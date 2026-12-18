@@ -255,6 +255,32 @@ export default function App() {
     })();
   }, []);
 
+  // Unlock browser AudioContext voice mixing on first user gesture for preloaded browser renders
+  useEffect(() => {
+    const needsVoiceRefresh = jobs.find(
+      (j) =>
+        j.jobId.startsWith('browser_job_') &&
+        j.status === 'Completed' &&
+        j.qualityReport?.checks.some(
+          (c) => c.check === 'Human Voiceover & Lip-Sync Audio' && !c.passed
+        )
+    );
+    if (!needsVoiceRefresh) return;
+
+    const handleUnlock = () => {
+      const proj = projects.find((p) => p.id === needsVoiceRefresh.projectId);
+      if (!proj) return;
+      const char = characters.find((c) => c.id === proj.characterId) || characters[0];
+      const secChar = proj.twoWayDialogueEnabled
+        ? characters.find((c) => c.id === proj.secondaryCharacterId)
+        : undefined;
+      void enqueueProjectRender(proj, char, secChar);
+    };
+
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    return () => window.removeEventListener('pointerdown', handleUnlock);
+  }, [jobs, projects, characters]);
+
   // Firebase Auth listener + load persisted Firestore studio records
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
