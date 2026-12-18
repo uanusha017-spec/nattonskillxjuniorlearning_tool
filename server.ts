@@ -16,11 +16,14 @@ import {
 import { synthesizeHumanNarration, synthesizeTwoWayDialogue } from './server/voiceEngine.ts';
 import {
   controlRenderJob,
+  deleteServerProject,
   detectHardwareCapabilities,
   getConfinedJobDir,
   getRenderJob,
   listRenderJobs,
+  listServerProjects,
   regenerateSingleSceneInJob,
+  saveServerProject,
   startRenderJob,
   updateJobCoverThumbnail,
 } from './server/videoPipeline.ts';
@@ -212,6 +215,34 @@ app.post('/api/scripts/generate', (req, res) => {
     });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid script parameters.' });
+  }
+});
+
+// Persistent Cross-Device Server Project Library Endpoints
+app.get('/api/projects', (_req, res) => {
+  res.json({ projects: listServerProjects() });
+});
+
+app.post('/api/projects', (req, res) => {
+  try {
+    const project = req.body?.project as VideoProject | undefined;
+    if (!project || !project.id) {
+      res.status(400).json({ error: 'Valid project object is required.' });
+      return;
+    }
+    const saved = saveServerProject(project);
+    res.json({ project: saved });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save project.' });
+  }
+});
+
+app.delete('/api/projects/:projectId', (req, res) => {
+  try {
+    deleteServerProject(req.params.projectId);
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete project.' });
   }
 });
 

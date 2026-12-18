@@ -1,5 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -80,9 +88,7 @@ async function testConnection() {
 
 void testConnection();
 
-export async function signInWithGoogle(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  const user = cred.user;
+async function syncSignedInUserProfile(user: User): Promise<void> {
   try {
     const profileRef = doc(db, 'users', user.uid);
     const isAdminUser =
@@ -114,7 +120,35 @@ export async function signInWithGoogle(): Promise<User> {
   } catch {
     // Non-blocking profile sync if user already exists with immutable createdAt
   }
-  return user;
+}
+
+void getRedirectResult(auth)
+  .then((res) => {
+    if (res?.user) {
+      return syncSignedInUserProfile(res.user);
+    }
+  })
+  .catch(() => {});
+
+export async function signInWithGoogle(): Promise<User | null> {
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    await syncSignedInUserProfile(cred.user);
+    return cred.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      if (code !== 'auth/unauthorized-domain') {
+        await signInWithRedirect(auth, googleProvider);
+        return null;
+      }
+    }
+    throw err;
+  }
 }
 
 export async function signOutStudio(): Promise<void> {

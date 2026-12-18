@@ -82,6 +82,36 @@ export function drawThumbnailVariantOnCanvas(params: {
   });
 }
 
+export async function generateSingleThumbnailDataUrl(
+  project: VideoProject,
+  character: CharacterProfile,
+  variantIndex = 0
+): Promise<string> {
+  const [logoImg, charImg, envImg] = await Promise.all([
+    loadImg(NATTON_BRAND_LOGO_URL),
+    loadImg(character.referenceImage),
+    loadImg(project.scenes[0]?.environmentImage || ''),
+  ]);
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.save();
+    ctx.scale(0.5, 0.5);
+    drawThumbnailVariantOnCanvas({
+      canvas,
+      envImg,
+      charImg,
+      logoImg,
+      project,
+      variantIndex: Math.max(0, Math.min(2, Number(variantIndex) || 0)),
+    });
+    ctx.restore();
+  }
+  return canvas.toDataURL('image/jpeg', 0.84);
+}
+
 export async function generateClientThumbnailSet(
   project: VideoProject,
   character: CharacterProfile

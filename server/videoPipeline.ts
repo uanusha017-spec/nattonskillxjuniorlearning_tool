@@ -51,6 +51,119 @@ interface InternalJobRecord {
 }
 
 const jobs = new Map<string, InternalJobRecord>();
+const serverProjects = new Map<string, VideoProject>();
+const JOBS_MANIFEST_PATH = path.join(RENDER_ROOT, 'jobs_manifest.json');
+const PROJECTS_MANIFEST_PATH = path.join(RENDER_ROOT, 'projects_manifest.json');
+
+function persistJobsManifest(): void {
+  try {
+    const entries = Array.from(jobs.values()).map((rec) => ({
+      state: {
+        ...rec.state,
+        // Keep manifest compact; thumbnails are rebuilt from disk thumb_*.jpg on restore
+        thumbnails: [],
+      },
+      project: rec.project,
+      character: rec.character,
+      secondaryCharacter: rec.secondaryCharacter,
+      brandSettings: rec.brandSettings,
+      jobDir: rec.jobDir,
+      segmentPaths: rec.segmentPaths,
+    }));
+    fs.writeFileSync(JOBS_MANIFEST_PATH, JSON.stringify(entries), 'utf8');
+  } catch {
+    // Non-fatal disk persistence warning
+  }
+}
+
+function persistProjectsManifest(): void {
+  try {
+    const list = Array.from(serverProjects.values()).sort((a, b) =>
+      (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    );
+    fs.writeFileSync(PROJECTS_MANIFEST_PATH, JSON.stringify(list), 'utf8');
+  } catch {
+    // Non-fatal disk persistence warning
+  }
+}
+
+function hydrateThumbnailsForJob(jobDir: string): string[] {
+  const thumbs: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const fp = path.join(jobDir, `thumb_${i}.jpg`);
+    if (fs.existsSync(fp)) {
+      try {
+        thumbs.push(`data:image/jpeg;base64,${fs.readFileSync(fp).toString('base64')}`);
+      } catch {
+        // Ignore single broken file
+      }
+    }
+  }
+  return thumbs;
+}
+
+function restoreManifestsFromDisk(): void {
+  try {
+    if (fs.existsSync(PROJECTS_MANIFEST_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(PROJECTS_MANIFEST_PATH, 'utf8'));
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) {
+          if (p && typeof p.id === 'string') {
+            serverProjects.set(p.id, p as VideoProject);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt manifest
+  }
+
+  try {
+    if (fs.existsSync(JOBS_MANIFEST_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(JOBS_MANIFEST_PATH, 'utf8'));
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item?.state?.jobId || !item.jobDir) continue;
+          const outMp4 = path.join(item.jobDir, 'final.mp4');
+          const hasMp4 = fs.existsSync(outMp4);
+          if (item.state.status === 'Completed' && !hasMp4) continue;
+          const restoredState: RenderJobState = {
+            ...item.state,
+            thumbnails: hydrateThumbnailsForJob(item.jobDir),
+            ...(hasMp4
+              ? {
+                  status: 'Completed',
+                  progress: 100,
+                  mp4Url: `/api/jobs/${item.state.jobId}/video`,
+                  fileSizeBytes: fs.statSync(outMp4).size,
+                }
+              : item.state.status !== 'Failed'
+                ? {
+                    status: 'Failed',
+                    errorMessage: 'Server restarted mid-render. Click Retry to finish.',
+                  }
+                : {}),
+          };
+          jobs.set(restoredState.jobId, {
+            state: restoredState,
+            project: item.project,
+            character: item.character,
+            secondaryCharacter: item.secondaryCharacter,
+            brandSettings: item.brandSettings || DEFAULT_BRAND_SETTINGS,
+            jobDir: item.jobDir,
+            segmentPaths: Array.isArray(item.segmentPaths) ? item.segmentPaths : [],
+            paused: false,
+            cancelled: false,
+          });
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt jobs manifest
+  }
+}
+
+restoreManifestsFromDisk();
 
 function sanitizeJobId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -655,6 +768,20 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
     job.state.progress = progress;
     job.state.currentStepLabel = label;
     job.state.updatedAt = new Date().toISOString();
+    if (status === 'Completed' || status === 'Failed') {
+      persistJobsManifest();
+      const proj = serverProjects.get(job.project.id);
+      if (proj) {
+        serverProjects.set(job.project.id, {
+          ...proj,
+          status,
+          renderJobId: job.state.jobId,
+          qualityReport: job.state.qualityReport || proj.qualityReport,
+          updatedAt: job.state.updatedAt,
+        });
+        persistProjectsManifest();
+      }
+    }
   };
 
   try {
@@ -773,6 +900,7 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
     job.state.errorMessage = msg;
     job.state.currentStepLabel = 'Generation failed.';
     job.state.updatedAt = new Date().toISOString();
+    persistJobsManifest();
   }
 }
 
@@ -821,6 +949,14 @@ export function startRenderJob(params: {
   };
 
   jobs.set(jobId, record);
+  serverProjects.set(params.project.id, {
+    ...params.project,
+    renderJobId: jobId,
+    status: 'Queued',
+    updatedAt: now,
+  });
+  persistProjectsManifest();
+  persistJobsManifest();
   void executeRenderPipeline(record);
   return state;
 }
@@ -956,6 +1092,7 @@ export async function updateJobCoverThumbnail(
   record.state.fileSizeBytes = fs.statSync(outMp4).size;
   record.state.updatedAt = new Date().toISOString();
   record.state.currentStepLabel = `Share thumbnail Option ${safeIdx + 1} embedded into MP4.`;
+  persistJobsManifest();
   return record.state;
 }
 
@@ -995,4 +1132,43 @@ export function listRenderJobs(): RenderJobState[] {
   return Array.from(jobs.values())
     .map((r) => r.state)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function listServerProjects(): VideoProject[] {
+  return Array.from(serverProjects.values()).sort((a, b) =>
+    (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  );
+}
+
+export function saveServerProject(project: VideoProject): VideoProject {
+  if (!project || typeof project.id !== 'string') {
+    throw new Error('Invalid project payload.');
+  }
+  const cleanId = project.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const stored: VideoProject = {
+    ...project,
+    id: cleanId || project.id,
+    updatedAt: project.updatedAt || new Date().toISOString(),
+  };
+  serverProjects.set(stored.id, stored);
+  persistProjectsManifest();
+  return stored;
+}
+
+export function deleteServerProject(projectId: string): void {
+  const cleanId = projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  serverProjects.delete(cleanId);
+  persistProjectsManifest();
+  for (const [jid, rec] of jobs.entries()) {
+    if (rec.project.id === cleanId) {
+      rec.cancelled = true;
+      jobs.delete(jid);
+      try {
+        fs.rmSync(rec.jobDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+  persistJobsManifest();
 }

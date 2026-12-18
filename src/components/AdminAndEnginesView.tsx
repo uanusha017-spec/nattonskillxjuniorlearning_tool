@@ -32,6 +32,7 @@ interface Props {
   onToggleProvider: (providerKey: string) => void;
   onUpdateProviderEndpoint: (providerKey: string, endpointUrl: string) => void;
   onSaveBrandSettings: (next: BrandSettings) => void;
+  onWatchJobProject?: (projectId: string) => void;
 }
 
 export const AdminAndEnginesView: React.FC<Props> = ({
@@ -46,6 +47,7 @@ export const AdminAndEnginesView: React.FC<Props> = ({
   onToggleProvider,
   onUpdateProviderEndpoint,
   onSaveBrandSettings,
+  onWatchJobProject,
 }) => {
   const [draftBrand, setDraftBrand] = useState<BrandSettings>(brandSettings);
   const [savedNotice, setSavedNotice] = useState('');
@@ -182,12 +184,12 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {job.status !== 'Completed' && job.status !== 'Failed' && job.status !== 'Paused' && (
                         <button
                           type="button"
                           onClick={() => onControlJob(job.jobId, 'pause')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
                         >
                           <Pause className="w-3.5 h-3.5" />
                           Pause
@@ -197,7 +199,7 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onControlJob(job.jobId, 'resume')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
                         >
                           <Play className="w-3.5 h-3.5" />
                           Resume
@@ -207,7 +209,7 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onControlJob(job.jobId, 'cancel')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg text-red-600 hover:bg-red-50"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg text-red-600 hover:bg-red-50"
                         >
                           <Square className="w-3.5 h-3.5" />
                           Cancel
@@ -217,17 +219,27 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onControlJob(job.jobId, 'retry')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#071B4D] text-white rounded-lg hover:bg-[#0B245C]"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-[#071B4D] text-white rounded-lg hover:bg-[#0B245C]"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                           Retry
+                        </button>
+                      )}
+                      {onWatchJobProject && (
+                        <button
+                          type="button"
+                          onClick={() => onWatchJobProject(job.projectId)}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[#071B4D] text-white rounded-lg hover:bg-[#0B245C]"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Watch
                         </button>
                       )}
                       {job.status === 'Completed' && job.mp4Url && (
                         <button
                           type="button"
                           onClick={() => void downloadVideoMp4(job.mp4Url!, job.outputFileName)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#F47B32] text-white rounded-lg hover:bg-[#e06922]"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[#F47B32] text-white rounded-lg hover:bg-[#e06922]"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Download MP4

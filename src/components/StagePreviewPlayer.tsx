@@ -36,6 +36,7 @@ interface Props {
   brandSettings: BrandSettings;
   renderJob?: RenderJobState | null;
   selectedThumbnailUrl?: string;
+  initialViewMode?: 'interactive' | 'mp4';
   activeSceneIndex: number;
   onSelectScene: (idx: number) => void;
 }
@@ -216,10 +217,13 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   brandSettings,
   renderJob,
   selectedThumbnailUrl,
+  initialViewMode,
   activeSceneIndex,
   onSelectScene,
 }) => {
-  const [viewMode, setViewMode] = useState<'interactive' | 'mp4'>('interactive');
+  const [viewMode, setViewMode] = useState<'interactive' | 'mp4'>(
+    initialViewMode === 'mp4' && renderJob?.mp4Url ? 'mp4' : 'interactive'
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [audioReadyCount, setAudioReadyCount] = useState(0);
@@ -912,9 +916,9 @@ export const StagePreviewPlayer: React.FC<Props> = ({
 
   const stageAspectClass =
     project.aspectRatio === '9:16'
-      ? 'aspect-[9/16] max-h-[520px] mx-auto'
+      ? 'aspect-[9/16] max-h-[420px] sm:max-h-[520px] mx-auto'
       : project.aspectRatio === '1:1'
-        ? 'aspect-square max-h-[480px] mx-auto'
+        ? 'aspect-square max-h-[380px] sm:max-h-[480px] mx-auto'
         : 'aspect-video w-full';
 
   const watermarkPosClass =
@@ -1016,7 +1020,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       </div>
 
       {/* Viewport */}
-      <div className="p-4 bg-[#071B4D]">
+      <div className="p-2.5 sm:p-4 bg-[#071B4D]">
         {viewMode === 'mp4' && renderJob?.mp4Url ? (
           <div className={`${stageAspectClass} bg-black rounded-lg overflow-hidden flex items-center justify-center`}>
             <video
@@ -1025,6 +1029,8 @@ export const StagePreviewPlayer: React.FC<Props> = ({
               src={renderJob.mp4Url}
               poster={selectedThumbnailUrl || undefined}
               controls
+              playsInline
+              preload="metadata"
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
               className="w-full h-full object-contain"
@@ -1088,17 +1094,17 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                       className={`absolute ${
                         hasSecondary
                           ? project.aspectRatio === '9:16'
-                            ? 'left-3 bottom-32 w-28 h-28'
-                            : 'left-5 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                            ? 'left-2.5 bottom-28 sm:left-3 sm:bottom-32 w-20 h-20 sm:w-28 sm:h-28'
+                            : 'left-3 bottom-24 sm:left-5 sm:bottom-28 w-20 h-20 sm:w-32 sm:h-32 md:w-36 md:h-36'
                           : project.aspectRatio === '9:16'
-                            ? 'left-1/2 -translate-x-1/2 bottom-36 w-40 h-40'
-                            : 'left-6 bottom-28 w-32 h-32 sm:w-40 sm:h-40'
+                            ? 'left-1/2 -translate-x-1/2 bottom-28 sm:bottom-36 w-28 h-28 sm:w-40 sm:h-40'
+                            : 'left-3 bottom-24 sm:left-6 sm:bottom-28 w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40'
                       } transition-all duration-150`}
                     >
                       {isPrimarySpeaking && (
-                        <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white border-2 border-[#25B9E6] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10">
-                          <span className="text-[11px] font-bold text-[#071B4D]">{shortPrimary}</span>
-                          <span className="inline-flex items-end gap-0.5 h-3">
+                        <div className="absolute -top-8 sm:-top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white border-2 border-[#25B9E6] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10 max-w-[120px] sm:max-w-none">
+                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D] truncate">{shortPrimary}</span>
+                          <span className="inline-flex items-end gap-0.5 h-3 shrink-0">
                             <span className="w-0.5 h-2 bg-[#25B9E6] animate-pulse rounded-full" />
                             <span className="w-0.5 h-3 bg-[#25B9E6] animate-pulse rounded-full" />
                             <span className="w-0.5 h-1.5 bg-[#25B9E6] animate-pulse rounded-full" />
@@ -1143,14 +1149,14 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                       }}
                       className={`absolute ${
                         project.aspectRatio === '9:16'
-                          ? 'right-3 bottom-32 w-28 h-28'
-                          : 'right-5 bottom-28 w-28 h-28 sm:w-36 sm:h-36'
+                          ? 'right-2.5 bottom-28 sm:right-3 sm:bottom-32 w-20 h-20 sm:w-28 sm:h-28'
+                          : 'right-3 bottom-24 sm:right-5 sm:bottom-28 w-20 h-20 sm:w-32 sm:h-32 md:w-36 md:h-36'
                       } transition-all duration-150`}
                     >
                       {isSecondarySpeaking && (
-                        <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white border-2 border-[#F47B32] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10">
-                          <span className="text-[11px] font-bold text-[#071B4D]">{shortSecondary}</span>
-                          <span className="inline-flex items-end gap-0.5 h-3">
+                        <div className="absolute -top-8 sm:-top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white border-2 border-[#F47B32] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10 max-w-[120px] sm:max-w-none">
+                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D] truncate">{shortSecondary}</span>
+                          <span className="inline-flex items-end gap-0.5 h-3 shrink-0">
                             <span className="w-0.5 h-2 bg-[#F47B32] animate-pulse rounded-full" />
                             <span className="w-0.5 h-3 bg-[#F47B32] animate-pulse rounded-full" />
                             <span className="w-0.5 h-1.5 bg-[#F47B32] animate-pulse rounded-full" />
@@ -1214,12 +1220,12 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       </div>
 
       {/* Stage Playback & Export Controls */}
-      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200">
-        <div className="flex items-center gap-2">
+      <div className="px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 bg-white border-t border-slate-200">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] transition-colors whitespace-nowrap shrink-0"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             {isPlaying ? 'Pause' : 'Play Voice & Lip-Sync'}
@@ -1232,7 +1238,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
               setLiveReply(null);
               onSelectScene(0);
             }}
-            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Restart
@@ -1240,7 +1246,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setVoiceEnabled((v) => !v)}
-            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             {voiceEnabled ? 'Voice On' : 'Muted'}
@@ -1248,7 +1254,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
         </div>
 
         {mp4Ready && renderJob?.mp4Url && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={isSharing}
@@ -1260,7 +1266,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   project.name
                 ).finally(() => setIsSharing(false));
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {isSharing ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1278,7 +1284,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   setIsDownloading(false)
                 );
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {isDownloading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
