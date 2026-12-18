@@ -107,7 +107,8 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio', 'characterId', 'voiceStyle', 'templateId', 'status', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio',
-          'resolution', 'fps', 'characterId', 'voiceStyle', 'templateId', 'status',
+          'resolution', 'fps', 'characterId', 'secondaryCharacterId', 'twoWayDialogueEnabled',
+          'voiceStyle', 'templateId', 'status',
           'courseId', 'seriesName', 'episodeNumber', 'watermarkEnabled', 'watermarkPosition',
           'introEnabled', 'outroEnabled', 'selectedThumbnailIndex', 'outputFileName',
           'renderJobId', 'ownerId', 'createdAt', 'updatedAt'
@@ -121,6 +122,8 @@ service cloud.firestore {
         && (!('resolution' in data) || data.resolution in ['720p', '1080p', '4K'])
         && (!('fps' in data) || (data.fps is number && data.fps >= 15 && data.fps <= 60))
         && isValidId(data.characterId)
+        && (!('secondaryCharacterId' in data) || isValidId(data.secondaryCharacterId))
+        && (!('twoWayDialogueEnabled' in data) || data.twoWayDialogueEnabled is bool)
         && data.voiceStyle is string && data.voiceStyle.size() >= 1 && data.voiceStyle.size() <= 80
         && data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 80
         && data.status in ['Queued', 'Preparing', 'Generating Script', 'Generating Images', 'Generating Animation', 'Generating Voice', 'Generating Subtitles', 'Rendering', 'Finalizing', 'Completed', 'Failed', 'Paused', 'Archived']
@@ -143,8 +146,9 @@ service cloud.firestore {
       return data.keys().hasAll(['projectId', 'order', 'sectionType', 'title', 'durationSec', 'status', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'projectId', 'order', 'sectionType', 'title', 'narrationEn', 'narrationKn',
-          'subtitleKeyword', 'visualPrompt', 'cameraStyle', 'emotion', 'durationSec',
-          'status', 'ownerId', 'createdAt', 'updatedAt'
+          'dialogueTurns', 'subtitleKeyword', 'visualPrompt', 'environmentImage',
+          'characterImage', 'cameraStyle', 'emotion', 'transitionType', 'sfxCue',
+          'durationSec', 'status', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.projectId)
         && data.projectId == projectId
@@ -153,10 +157,15 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && (!('narrationEn' in data) || (data.narrationEn is string && data.narrationEn.size() <= 1200))
         && (!('narrationKn' in data) || (data.narrationKn is string && data.narrationKn.size() <= 1200))
+        && (!('dialogueTurns' in data) || (data.dialogueTurns is list && data.dialogueTurns.size() <= 10 && (data.dialogueTurns.size() == 0 || data.dialogueTurns[0] is map)))
         && (!('subtitleKeyword' in data) || (data.subtitleKeyword is string && data.subtitleKeyword.size() <= 60))
         && (!('visualPrompt' in data) || (data.visualPrompt is string && data.visualPrompt.size() <= 1000))
+        && (!('environmentImage' in data) || (data.environmentImage is string && data.environmentImage.size() <= 300))
+        && (!('characterImage' in data) || (data.characterImage is string && data.characterImage.size() <= 300))
         && (!('cameraStyle' in data) || (data.cameraStyle is string && data.cameraStyle.size() <= 100))
         && (!('emotion' in data) || (data.emotion is string && data.emotion.size() <= 60))
+        && (!('transitionType' in data) || data.transitionType in ['Crossfade', 'Slide Cyan', 'Zoom In', 'Clean Cut'])
+        && (!('sfxCue' in data) || data.sfxCue in ['Chime', 'Spark', 'Pop', 'Celebration', 'None'])
         && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 120
         && data.status in ['Queued', 'Rendering', 'Completed', 'Failed']
         && isValidId(data.ownerId)
@@ -295,9 +304,10 @@ service cloud.firestore {
             // Action: Edit settings & metadata (blocked once archived unless admin)
             (existing().status != 'Archived' && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio',
-              'resolution', 'fps', 'characterId', 'voiceStyle', 'templateId',
+              'resolution', 'fps', 'characterId', 'secondaryCharacterId', 'twoWayDialogueEnabled',
+              'voiceStyle', 'templateId',
               'watermarkEnabled', 'watermarkPosition', 'introEnabled', 'outroEnabled',
-              'selectedThumbnailIndex', 'updatedAt'
+              'selectedThumbnailIndex', 'outputFileName', 'updatedAt'
             ])) ||
             // Action: Pipeline status & render job progression
             (existing().status != 'Archived' && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -319,8 +329,8 @@ service cloud.firestore {
           && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/projects/$(projectId))
-          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+          && existsAfter(/databases/$(database)/documents/projects/$(projectId))
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
         allow update: if isValidId(projectId) && isValidId(sceneId) && isVerified()
           && isValidProjectScene(incoming(), projectId)
           && incoming().ownerId == existing().ownerId
@@ -332,7 +342,8 @@ service cloud.firestore {
             isAdmin() ||
             (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
               'order', 'sectionType', 'title', 'narrationEn', 'narrationKn',
-              'subtitleKeyword', 'visualPrompt', 'cameraStyle', 'emotion',
+              'dialogueTurns', 'subtitleKeyword', 'visualPrompt', 'environmentImage',
+              'characterImage', 'cameraStyle', 'emotion', 'transitionType', 'sfxCue',
               'durationSec', 'status', 'updatedAt'
             ]))
           );

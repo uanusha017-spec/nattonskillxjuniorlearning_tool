@@ -50,12 +50,22 @@ import {
 import {
   getBrowserHardwareCapabilities,
   startBrowserRenderJob,
+  unlockStudioAudioContext,
 } from './lib/browserVideoRenderer.ts';
 import {
   extractDocumentContent,
   type ParsedDocument,
 } from './lib/documentParser.ts';
 import { downloadVideoMp4 } from './lib/downloadVideo.ts';
+import {
+  deletePermanentProject,
+  isProjectDeleted,
+  loadAllPermanentVideoJobs,
+  loadPermanentProjects,
+  savePermanentProject,
+  savePermanentVideoBlob,
+  unmarkProjectDeleted,
+} from './lib/localVideoArchive.ts';
 import {
   buildOutputFileName,
   generateScenePlan,
@@ -71,6 +81,8 @@ import {
   saveCourseToFirestore,
   saveProjectToFirestore,
   saveProviderToFirestore,
+  syncScenesToFirestore,
+  updateProjectMetadataInFirestore,
   updateProjectStatusInFirestore,
 } from './lib/studioStore.ts';
 import type {
@@ -166,29 +178,15 @@ export default function App() {
     user?.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   );
 
-  // Load initial hardware capabilities + starter script project from backend (with browser fallback)
+  // Load permanent saved projects/videos + hardware capabilities + starter demo if library empty
   useEffect(() => {
     void (async () => {
       try {
-        const [capRes, jobsRes, scriptRes] = await Promise.all([
+        const [savedProjects, savedVideoJobs, capRes, jobsRes] = await Promise.all([
+          loadPermanentProjects(),
+          loadAllPermanentVideoJobs(),
           fetch('/api/system/capabilities').catch(() => null),
           fetch('/api/jobs').catch(() => null),
-          fetch('/api/scripts/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              topic: 'What is Artificial Intelligence?',
-              projectName: 'What is Artificial Intelligence',
-              ageGroup: '7-9',
-              language: 'English',
-              durationSec: 30,
-              aspectRatio: '9:16',
-              character: DEFAULT_CHARACTERS[0],
-              secondaryCharacter: DEFAULT_CHARACTERS[1],
-              twoWayDialogueEnabled: true,
-              templateId: 'tpl-what-is-ai',
-            }),
-          }).catch(() => null),
         ]);
 
         if (capRes?.ok) {
@@ -197,12 +195,69 @@ export default function App() {
           setCapabilities(getBrowserHardwareCapabilities());
         }
 
-        let existingJobs: RenderJobState[] = [];
+        let serverJobs: RenderJobState[] = [];
         if (jobsRes?.ok) {
           const data = (await jobsRes.json()) as { jobs: RenderJobState[] };
-          existingJobs = data.jobs || [];
-          setJobs(existingJobs);
+          serverJobs = (data.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
         }
+
+        // Merge saved permanent IndexedDB video jobs with live server jobs (preferring valid mp4Url)
+        const jobMap = new Map<string, RenderJobState>();
+        for (const sj of savedVideoJobs) {
+          jobMap.set(sj.projectId, sj);
+        }
+        for (const srv of serverJobs) {
+          const existing = jobMap.get(srv.projectId);
+          if (!existing || srv.status === 'Completed' || !existing.mp4Url) {
+            jobMap.set(srv.projectId, srv);
+          }
+        }
+        const mergedJobs = Array.from(jobMap.values()).sort((a, b) =>
+          (b.updatedAt || '').localeCompare(a.updatedAt || '')
+        );
+        if (mergedJobs.length > 0) {
+          setJobs(mergedJobs);
+        }
+
+        if (savedProjects.length > 0) {
+          const hydrated = savedProjects.map((proj) => {
+            const matchedJob = jobMap.get(proj.id);
+            if (matchedJob) {
+              return {
+                ...proj,
+                renderJobId: matchedJob.jobId,
+                status: matchedJob.status,
+                qualityReport: matchedJob.qualityReport || proj.qualityReport,
+              };
+            }
+            return proj;
+          });
+          setProjects((prev) => (prev.length === 0 ? hydrated : prev));
+          setActiveProjectId((prev) => prev || hydrated[0].id);
+          return;
+        }
+
+        // Only generate the sample starter project if not previously deleted and library is empty
+        if (isProjectDeleted('proj-starter-ai')) {
+          return;
+        }
+
+        const scriptRes = await fetch('/api/scripts/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topic: 'What is Artificial Intelligence?',
+            projectName: 'What is Artificial Intelligence',
+            ageGroup: '7-9',
+            language: 'English',
+            durationSec: 30,
+            aspectRatio: '9:16',
+            character: DEFAULT_CHARACTERS[0],
+            secondaryCharacter: DEFAULT_CHARACTERS[1],
+            twoWayDialogueEnabled: true,
+            templateId: 'tpl-what-is-ai',
+          }),
+        }).catch(() => null);
 
         let sc: { scenes: SceneItem[]; outputFileName: string };
         if (scriptRes?.ok) {
@@ -257,7 +312,8 @@ export default function App() {
           updatedAt: now,
         };
 
-        const existingStarterJob = existingJobs.find((j) => j.projectId === starter.id);
+        void savePermanentProject(starter);
+        const existingStarterJob = serverJobs.find((j) => j.projectId === starter.id);
         if (existingStarterJob) {
           starter.renderJobId = existingStarterJob.jobId;
           starter.status = existingStarterJob.status;
@@ -274,19 +330,20 @@ export default function App() {
     })();
   }, []);
 
-  // Unlock browser AudioContext voice mixing on first user gesture for preloaded browser renders
+  // Unlock browser AudioContext & upgrade any old pre-v2 silent/no-intro cached renders
   useEffect(() => {
     const needsVoiceRefresh = jobs.find(
       (j) =>
         j.jobId.startsWith('browser_job_') &&
         j.status === 'Completed' &&
-        j.qualityReport?.checks.some(
-          (c) => c.check === 'Human Voiceover & Lip-Sync Audio' && !c.passed
+        !j.qualityReport?.checks.some(
+          (c) => c.check === 'Opening & Scene Human Voiceover (v2)' && c.passed
         )
     );
     if (!needsVoiceRefresh) return;
 
     const handleUnlock = () => {
+      unlockStudioAudioContext();
       const proj = projects.find((p) => p.id === needsVoiceRefresh.projectId);
       if (!proj) return;
       const char = characters.find((c) => c.id === proj.characterId) || characters[0];
@@ -300,18 +357,22 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', handleUnlock);
   }, [jobs, projects, characters]);
 
-  // Firebase Auth listener + load persisted Firestore studio records
+  // Firebase Auth listener + merge persisted Firestore studio records with permanent local library
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
         try {
-          const [remoteChars, remoteProjects, remoteCourses] = await Promise.all([
+          const [remoteChars, remoteProjectsRaw, remoteCourses, localProjects, localJobs] = await Promise.all([
             fetchUserCharacters(nextUser.uid),
             fetchUserProjects(nextUser.uid),
             fetchUserCourses(nextUser.uid),
+            loadPermanentProjects(),
+            loadAllPermanentVideoJobs(),
           ]);
+          const remoteProjects = remoteProjectsRaw.filter((rp) => !isProjectDeleted(rp.id));
+
           if (remoteChars.length > 0) {
             setCharacters((prev) => {
               const merged = [...DEFAULT_CHARACTERS];
@@ -326,22 +387,62 @@ export default function App() {
               return merged;
             });
           }
-          if (remoteProjects.length > 0) {
-            setProjects(remoteProjects);
-            setActiveProjectId(remoteProjects[0].id);
+
+          // Merge local permanent projects + remote Firestore projects cleanly
+          const localJobByProj = new Map<string, RenderJobState>();
+          for (const lj of localJobs) localJobByProj.set(lj.projectId, lj);
+
+          const mergedProjMap = new Map<string, VideoProject>();
+          for (const lp of localProjects) {
+            mergedProjMap.set(lp.id, lp);
           }
+          for (const rp of remoteProjects) {
+            const existingLocal = mergedProjMap.get(rp.id);
+            const cachedJob = localJobByProj.get(rp.id);
+            const hydratedRemote: VideoProject = {
+              ...rp,
+              ...(cachedJob ? { renderJobId: cachedJob.jobId, status: cachedJob.status } : {}),
+              qualityReport: rp.qualityReport || existingLocal?.qualityReport,
+              scenes: rp.scenes.length > 0 ? rp.scenes : existingLocal?.scenes || [],
+            };
+            if (!existingLocal || (rp.updatedAt || '') > (existingLocal.updatedAt || '')) {
+              mergedProjMap.set(rp.id, hydratedRemote);
+              void savePermanentProject(hydratedRemote);
+            }
+          }
+
+          // Sync any non-starter local-only projects up to Firestore under signed-in user
+          for (const lp of localProjects) {
+            if (lp.id !== 'proj-starter-ai' && !remoteProjects.some((rp) => rp.id === lp.id)) {
+              const promoted = { ...lp, ownerId: nextUser.uid };
+              mergedProjMap.set(lp.id, promoted);
+              void savePermanentProject(promoted);
+              void saveProjectToFirestore(promoted, nextUser.uid).catch(() => {});
+            }
+          }
+
+          const mergedList = Array.from(mergedProjMap.values()).sort((a, b) =>
+            (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          );
+          if (mergedList.length > 0) {
+            setProjects(mergedList);
+            setActiveProjectId((prev) =>
+              prev && mergedList.some((p) => p.id === prev) ? prev : mergedList[0].id
+            );
+          }
+
           if (remoteCourses.length > 0) {
             setCourses(remoteCourses);
           }
         } catch {
-          // Keep current session projects if Firestore fetch errors
+          // Keep local permanent library if Firestore fetch temporarily errors
         }
       }
     });
     return unsub;
   }, []);
 
-  // Poll active server rendering jobs
+  // Poll active server rendering jobs and persist completed outputs permanently
   useEffect(() => {
     const activeServerJobs = jobs.filter(
       (j) =>
@@ -356,14 +457,40 @@ export default function App() {
         const res = await fetch('/api/jobs');
         if (!res.ok) return;
         const data = (await res.json()) as { jobs: RenderJobState[] };
-        setJobs(data.jobs);
+        const filteredServerJobs = (data.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
 
-        // Sync completed/failed status onto matching project
+        setJobs((prev) => {
+          const byProj = new Map<string, RenderJobState>();
+          for (const pj of prev) byProj.set(pj.projectId, pj);
+          for (const sj of filteredServerJobs) byProj.set(sj.projectId, sj);
+          return Array.from(byProj.values()).sort((a, b) =>
+            (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          );
+        });
+
+        // Sync completed/failed status & cache completed server MP4 blob into IndexedDB
         setProjects((prev) =>
           prev.map((p) => {
-            const match = data.jobs.find((j) => j.jobId === p.renderJobId);
+            const match = filteredServerJobs.find((j) => j.jobId === p.renderJobId);
             if (!match) return p;
             if (match.status !== p.status) {
+              const updatedProj: VideoProject = {
+                ...p,
+                status: match.status,
+                qualityReport: match.qualityReport || p.qualityReport,
+                updatedAt: new Date().toISOString(),
+              };
+              void savePermanentProject(updatedProj);
+              if (match.status === 'Completed' && match.mp4Url) {
+                void fetch(match.mp4Url)
+                  .then((r) => (r.ok ? r.blob() : null))
+                  .then((blob) => {
+                    if (blob && blob.size > 0) {
+                      return savePermanentVideoBlob(p.id, blob, match);
+                    }
+                  })
+                  .catch(() => {});
+              }
               if (user && p.ownerId === user.uid) {
                 void updateProjectStatusInFirestore(
                   p.id,
@@ -372,12 +499,7 @@ export default function App() {
                   match.jobId
                 ).catch(() => {});
               }
-              return {
-                ...p,
-                status: match.status,
-                qualityReport: match.qualityReport || p.qualityReport,
-                updatedAt: new Date().toISOString(),
-              };
+              return updatedProj;
             }
             return p;
           })
@@ -451,13 +573,14 @@ export default function App() {
 
     if (jobRes?.ok) {
       const serverJob = (await jobRes.json()) as RenderJobState;
-      setJobs((prev) => [serverJob, ...prev]);
+      setJobs((prev) => [serverJob, ...prev.filter((j) => j.projectId !== serverJob.projectId)]);
       setProjects((prev) =>
-        prev.map((p) =>
-          p.id === targetProject.id
-            ? { ...p, renderJobId: serverJob.jobId, status: serverJob.status }
-            : p
-        )
+        prev.map((p) => {
+          if (p.id !== targetProject.id) return p;
+          const updated = { ...p, renderJobId: serverJob.jobId, status: serverJob.status };
+          void savePermanentProject(updated);
+          return updated;
+        })
       );
       return serverJob;
     }
@@ -472,22 +595,33 @@ export default function App() {
         brandSettings,
         onUpdate: (updatedState) => {
           setJobs((prev) =>
-            prev.some((j) => j.jobId === updatedState.jobId)
-              ? prev.map((j) => (j.jobId === updatedState.jobId ? updatedState : j))
+            prev.some((j) => j.projectId === updatedState.projectId)
+              ? prev.map((j) => (j.projectId === updatedState.projectId ? updatedState : j))
               : [updatedState, ...prev]
           );
           setProjects((prev) =>
-            prev.map((p) =>
-              p.id === targetProject.id
-                ? {
-                    ...p,
-                    renderJobId: updatedState.jobId,
-                    status: updatedState.status,
-                    qualityReport: updatedState.qualityReport || p.qualityReport,
-                    updatedAt: new Date().toISOString(),
-                  }
-                : p
-            )
+            prev.map((p) => {
+              if (p.id !== targetProject.id) return p;
+              const updatedProj: VideoProject = {
+                ...p,
+                renderJobId: updatedState.jobId,
+                status: updatedState.status,
+                qualityReport: updatedState.qualityReport || p.qualityReport,
+                updatedAt: new Date().toISOString(),
+              };
+              if (updatedState.status === 'Completed' || updatedState.status === 'Failed') {
+                void savePermanentProject(updatedProj);
+                if (user && updatedProj.ownerId === user.uid) {
+                  void updateProjectStatusInFirestore(
+                    updatedProj.id,
+                    updatedState.status,
+                    updatedState.outputFileName,
+                    updatedState.jobId
+                  ).catch(() => {});
+                }
+              }
+              return updatedProj;
+            })
           );
           if (!resolved) {
             resolved = true;
@@ -629,26 +763,29 @@ export default function App() {
         updatedAt: now,
       };
 
+      unmarkProjectDeleted(newProject.id);
       setProjects((prev) => [newProject, ...prev]);
       setActiveProjectId(newProject.id);
       setActiveSceneIndex(0);
+      await savePermanentProject(newProject);
+
+      if (user) {
+        await saveProjectToFirestore(newProject, user.uid);
+      }
 
       if (params.startRender !== false) {
         const startedJob = await enqueueProjectRender(newProject, char, twoWay ? secChar : undefined);
         if (startedJob) {
           newProject.renderJobId = startedJob.jobId;
+          await savePermanentProject(newProject);
         }
-      }
-
-      if (user) {
-        void saveProjectToFirestore(newProject, user.uid).catch(() => {});
       }
 
       if (params.navigateToTimeline !== false) {
         setActiveTab('timeline');
       }
       setStudioMessage(
-        `Project "${newProject.name}" queued with ${newProject.scenes.length} consistent scenes.`
+        `Project "${newProject.name}" saved permanently with ${newProject.scenes.length} consistent scenes.`
       );
       return newProject;
     } catch (err) {
@@ -714,6 +851,7 @@ export default function App() {
 
   const handleGenerateVideo = async (e: React.FormEvent) => {
     e.preventDefault();
+    unlockStudioAudioContext();
     const cleanTopic = topic.trim() || parsedDoc?.title || 'What is Artificial Intelligence?';
     const customSections = parseOutlineTextToSections(manualOutlineText, cleanTopic) || parsedDoc?.sections;
     await buildAndRenderProject({
@@ -737,6 +875,7 @@ export default function App() {
   };
 
   const runAutoCreate = async (overrideDoc?: ParsedDocument | null) => {
+    unlockStudioAudioContext();
     const activeDoc = overrideDoc !== undefined ? overrideDoc : parsedDoc;
     const cleanTopic = (activeDoc?.title || autoTopic.trim() || topic.trim() || 'What is AI?').trim();
     const isCode = /\b(code|coding|python|robot)\b/i.test(cleanTopic);
@@ -772,6 +911,7 @@ export default function App() {
 
   const handleRenderActiveProject = async () => {
     if (!activeProject) return;
+    unlockStudioAudioContext();
     const char = characters.find((c) => c.id === activeProject.characterId) || characters[0];
     const secChar = activeProject.twoWayDialogueEnabled
       ? characters.find((c) => c.id === activeProject.secondaryCharacterId)
@@ -828,13 +968,22 @@ export default function App() {
 
   const handleUpdateProject = (patch: Partial<VideoProject>) => {
     if (!activeProject) return;
+    const updatedProj: VideoProject = {
+      ...activeProject,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
     setProjects((prev) =>
-      prev.map((p) =>
-        p.id === activeProject.id
-          ? { ...p, ...patch, updatedAt: new Date().toISOString() }
-          : p
-      )
+      prev.map((p) => (p.id === activeProject.id ? updatedProj : p))
     );
+    void savePermanentProject(updatedProj);
+    if (user && updatedProj.ownerId === user.uid) {
+      if (patch.scenes) {
+        void syncScenesToFirestore(updatedProj.id, patch.scenes, user.uid);
+      } else {
+        void updateProjectMetadataInFirestore(updatedProj.id, patch).catch(() => {});
+      }
+    }
   };
 
   const handleUpdateScene = (sceneIdx: number, patch: Partial<SceneItem>) => {
@@ -857,20 +1006,36 @@ export default function App() {
   const handleDuplicateProject = (proj: VideoProject) => {
     const copy: VideoProject = {
       ...proj,
-      id: `proj_${Date.now()}`,
+      id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: `${proj.name} (Copy)`,
       status: 'Queued',
       renderJobId: undefined,
+      ownerId: user?.uid || 'local',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     setProjects((prev) => [copy, ...prev]);
+    void savePermanentProject(copy);
     if (user) void saveProjectToFirestore(copy, user.uid).catch(() => {});
   };
 
   const handleDeleteProject = (projId: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== projId));
-    if (user) void deleteProjectFromFirestore(projId).catch(() => {});
+    const removedJobs = jobs.filter((j) => j.projectId === projId);
+    for (const rj of removedJobs) {
+      if (rj.mp4Url && rj.mp4Url.startsWith('blob:')) {
+        URL.revokeObjectURL(rj.mp4Url);
+      }
+    }
+    setJobs((prev) => prev.filter((j) => j.projectId !== projId));
+    setProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== projId);
+      if (activeProjectId === projId) {
+        setActiveProjectId(remaining[0]?.id || '');
+      }
+      return remaining;
+    });
+    void deletePermanentProject(projId);
+    if (user) void deleteProjectFromFirestore(projId, user.uid).catch(() => {});
   };
 
   const handleExportProjectJson = (proj: VideoProject) => {
@@ -1316,13 +1481,22 @@ export default function App() {
                                     onClick={() => {
                                       const next = window.prompt('Rename project:', proj.name);
                                       if (next && next.trim()) {
+                                        const renamed: VideoProject = {
+                                          ...proj,
+                                          name: next.trim().slice(0, 140),
+                                          updatedAt: new Date().toISOString(),
+                                        };
                                         setProjects((prev) =>
                                           prev.map((item) =>
-                                            item.id === proj.id
-                                              ? { ...item, name: next.trim() }
-                                              : item
+                                            item.id === proj.id ? renamed : item
                                           )
                                         );
+                                        void savePermanentProject(renamed);
+                                        if (user && renamed.ownerId === user.uid) {
+                                          void updateProjectMetadataInFirestore(proj.id, {
+                                            name: renamed.name,
+                                          }).catch(() => {});
+                                        }
                                       }
                                     }}
                                     className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"

@@ -50,6 +50,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     );
 
     const mergedBuffer = Buffer.concat(synthesized.map((item) => item.speech.buffer));
+    const pauseSec = 0.22;
     const turnsMeta: Array<{
       speaker: 'primary' | 'secondary';
       startSec: number;
@@ -57,13 +58,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       textEn: string;
       textKn: string;
       keyword: string;
+      audioUrl: string;
       visemes: VisemeEvent[];
     }> = [];
     const primaryVisemes: VisemeEvent[] = [];
     const secondaryVisemes: VisemeEvent[] = [];
 
     let cursor = 0;
-    for (const item of synthesized) {
+    for (let i = 0; i < synthesized.length; i++) {
+      const item = synthesized[i];
       const startSec = cursor;
       const endSec = cursor + item.speech.durationSec;
       const shifted = item.speech.visemes.map((v) => ({
@@ -79,6 +82,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         textEn: item.turn.textEn || '',
         textKn: item.turn.textKn || '',
         keyword: item.turn.keyword || 'LEARN',
+        audioUrl: item.speech.audioUrl,
         visemes: shifted,
       });
 
@@ -91,6 +95,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       cursor = endSec;
+      if (i < synthesized.length - 1) {
+        cursor += pauseSec;
+      }
     }
 
     res.status(200).json({

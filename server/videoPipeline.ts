@@ -195,12 +195,25 @@ async function renderIntroSegment(params: {
   height: number;
   fps: number;
   projectTitle: string;
+  language: VideoProject['language'];
+  voiceStyle: VideoProject['voiceStyle'];
+  ageGroup: VideoProject['ageGroup'];
   logoPath: string;
 }): Promise<void> {
   const titleFile = path.join(params.jobDir, 'intro_title.txt');
   const subFile = path.join(params.jobDir, 'intro_sub.txt');
   fs.writeFileSync(titleFile, params.projectTitle.slice(0, 64), 'utf8');
   fs.writeFileSync(subFile, 'NATTON SkillX Junior Future Learning World', 'utf8');
+
+  const shortTopic = params.projectTitle.replace(/\s+/g, ' ').trim().slice(0, 48);
+  const introSpeech = await synthesizeHumanNarration({
+    narrationEn: `Welcome to NATTON SkillX Junior! Today's lesson: ${shortTopic}.`,
+    narrationKn: `ನ್ಯಾಟನ್ ಸ್ಕಿಲ್‌ಎಕ್ಸ್ ಜೂನಿಯರ್‌ಗೆ ಸ್ವಾಗತ! ಇಂದಿನ ಪಾಠ: ${shortTopic}.`,
+    language: params.language === 'Kannada' ? 'Kannada' : 'English',
+    voiceStyle: params.voiceStyle,
+    ageGroup: params.ageGroup,
+  });
+  const introDur = Math.max(2.6, Number((introSpeech.durationSec + 0.35).toFixed(2)));
 
   const logoW = Math.round(params.width * 0.5);
   const barW = Math.round(params.width * 0.42);
@@ -210,25 +223,29 @@ async function renderIntroSegment(params: {
   const subY = Math.round(params.height * 0.77);
 
   const filter = [
-    `[1:v]scale=${logoW}:-1,format=rgba,fade=t=in:st=0:d=0.5[logo]`,
+    `[1:v]scale=${logoW}:-1,format=rgba,fade=t=in:st=0:d=0.45[logo]`,
     `[0:v][logo]overlay=(W-w)/2:H*0.26[bg1]`,
     `[bg1]drawbox=x=${barX}:y=${barY}:w=${barW}:h=6:color=0x25B9E6:t=fill,` +
       `drawbox=x=${barX}:y=${barY}:w=${Math.round(barW * 0.35)}:h=6:color=0xF47B32:t=fill,` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${titleFile}:fontcolor=0x071B4D:fontsize=${Math.round(params.width * 0.032)}:x=(w-text_w)/2:y=${titleY},` +
       `drawtext=fontfile=${FONT_REGULAR}:textfile=${subFile}:fontcolor=0x20C5D8:fontsize=${Math.round(params.width * 0.02)}:x=(w-text_w)/2:y=${subY}[vout]`,
+    `[3:a]apad=whole_dur=${introDur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.55[voice]`,
+    `[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.35[chime]`,
+    `[voice][chime]amix=inputs=2:duration=first:normalize=0[aout]`,
   ].join(';');
 
   await execFileAsync('ffmpeg', [
     '-y',
-    '-f', 'lavfi', '-i', `color=c=0xF5FAFD:s=${params.width}x${params.height}:d=2.4:r=${params.fps}`,
-    '-loop', '1', '-t', '2.4', '-i', params.logoPath,
-    '-f', 'lavfi', '-i', 'aevalsrc=0.06*sin(2*PI*523.25*t)*exp(-1.5*t)+0.05*sin(2*PI*659.25*t)*exp(-1.0*(t-0.3)):d=2.4:s=44100',
+    '-f', 'lavfi', '-i', `color=c=0xF5FAFD:s=${params.width}x${params.height}:d=${introDur}:r=${params.fps}`,
+    '-loop', '1', '-t', String(introDur), '-i', params.logoPath,
+    '-f', 'lavfi', '-i', `aevalsrc=0.05*sin(2*PI*523.25*t)*exp(-1.5*t)+0.04*sin(2*PI*659.25*t)*exp(-1.2*(t-0.25)):d=${introDur}:s=44100`,
+    '-i', introSpeech.wavPath,
     '-filter_complex', filter,
     '-map', '[vout]',
-    '-map', '2:a',
+    '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
-    '-shortest',
+    '-t', String(introDur),
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     params.outPath,
   ]);
 }
@@ -240,6 +257,9 @@ async function renderOutroSegment(params: {
   height: number;
   fps: number;
   brand: BrandSettings;
+  language: VideoProject['language'];
+  voiceStyle: VideoProject['voiceStyle'];
+  ageGroup: VideoProject['ageGroup'];
   logoPath: string;
 }): Promise<void> {
   const tagFile = path.join(params.jobDir, 'outro_tag.txt');
@@ -249,6 +269,15 @@ async function renderOutroSegment(params: {
     .filter(Boolean)
     .join('  |  ');
   fs.writeFileSync(contactFile, contactLine || 'NATTON SkillX Junior', 'utf8');
+
+  const outroSpeech = await synthesizeHumanNarration({
+    narrationEn: 'Thanks for learning with NATTON SkillX Junior! Keep exploring and creating.',
+    narrationKn: 'ನ್ಯಾಟನ್ ಸ್ಕಿಲ್‌ಎಕ್ಸ್ ಜೂನಿಯರ್ ಜೊತೆ ಕಲಿತಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು!',
+    language: params.language === 'Kannada' ? 'Kannada' : 'English',
+    voiceStyle: params.voiceStyle,
+    ageGroup: params.ageGroup,
+  });
+  const outroDur = Math.max(2.8, Number((outroSpeech.durationSec + 0.4).toFixed(2)));
 
   const cardW = Math.round(params.width * 0.66);
   const cardH = Math.round(params.height * 0.34);
@@ -263,19 +292,23 @@ async function renderOutroSegment(params: {
     `[bgCard][logo]overlay=(W-w)/2:${cardY + Math.round(cardH * 0.18)}[withLogo]`,
     `[withLogo]drawtext=fontfile=${FONT_BOLD}:textfile=${tagFile}:fontcolor=0xFFFFFF:fontsize=${Math.round(params.width * 0.028)}:x=(w-text_w)/2:y=${Math.round(params.height * 0.62)},` +
       `drawtext=fontfile=${FONT_REGULAR}:textfile=${contactFile}:fontcolor=0x20C5D8:fontsize=${Math.round(params.width * 0.017)}:x=(w-text_w)/2:y=${Math.round(params.height * 0.72)}[vout]`,
+    `[3:a]apad=whole_dur=${outroDur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.55[voice]`,
+    `[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.35[chime]`,
+    `[voice][chime]amix=inputs=2:duration=first:normalize=0[aout]`,
   ].join(';');
 
   await execFileAsync('ffmpeg', [
     '-y',
-    '-f', 'lavfi', '-i', `color=c=0x071B4D:s=${params.width}x${params.height}:d=3.0:r=${params.fps}`,
-    '-loop', '1', '-t', '3.0', '-i', params.logoPath,
-    '-f', 'lavfi', '-i', 'aevalsrc=0.05*sin(2*PI*392.00*t)+0.04*sin(2*PI*523.25*t):d=3.0:s=44100',
+    '-f', 'lavfi', '-i', `color=c=0x071B4D:s=${params.width}x${params.height}:d=${outroDur}:r=${params.fps}`,
+    '-loop', '1', '-t', String(outroDur), '-i', params.logoPath,
+    '-f', 'lavfi', '-i', `aevalsrc=0.04*sin(2*PI*392.00*t)+0.03*sin(2*PI*523.25*t):d=${outroDur}:s=44100`,
+    '-i', outroSpeech.wavPath,
     '-filter_complex', filter,
     '-map', '[vout]',
-    '-map', '2:a',
+    '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
-    '-shortest',
+    '-t', String(outroDur),
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     params.outPath,
   ]);
 }
@@ -461,8 +494,8 @@ async function renderSceneSegment(params: {
       `drawtext=fontfile=${FONT_REGULAR}:textfile=${titleFile}:fontcolor=0x20C5D8:fontsize=${titleFontSize}:x=24:y=${Math.round(headerH * 0.58)},` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${keywordFile}:fontcolor=0xF47B32:fontsize=${kwFontSize}:x=32:y=${subBoxY + 18},` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${subFile}:fontcolor=0xFFFFFF:fontsize=${subFontSize}:line_spacing=8:x=32:y=${subBoxY + 52}[vout]`,
-    `[3:a]apad=whole_dur=${dur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.35[voice]`,
-    `[4:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.04[bgm]`,
+    `[3:a]apad=whole_dur=${dur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.55[voice]`,
+    `[4:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.03[bgm]`,
     `[voice][bgm]amix=inputs=2:duration=longest:normalize=0[aout]`
   );
 
@@ -542,7 +575,8 @@ async function concatSegments(segmentPaths: string[], listPath: string, outMp4: 
     '-f', 'concat',
     '-safe', '0',
     '-i', listPath,
-    '-c', 'copy',
+    '-c:v', 'copy',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-movflags', '+faststart',
     outMp4,
   ]);
@@ -567,7 +601,7 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
     const segmentPaths: string[] = [];
 
     if (project.introEnabled) {
-      update('Generating Images', 14, 'Rendering NATTON SkillX Junior Brand Intro');
+      update('Generating Images', 14, 'Rendering NATTON SkillX Junior Brand Intro with Welcome Voice');
       const introPath = path.join(jobDir, '00_intro.mp4');
       await renderIntroSegment({
         outPath: introPath,
@@ -576,6 +610,9 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
         height,
         fps,
         projectTitle: project.name,
+        language: project.language,
+        voiceStyle: project.voiceStyle,
+        ageGroup: project.ageGroup,
         logoPath,
       });
       segmentPaths.push(introPath);
@@ -630,6 +667,9 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
         height,
         fps,
         brand: brandSettings,
+        language: project.language,
+        voiceStyle: project.voiceStyle,
+        ageGroup: project.ageGroup,
         logoPath,
       });
       segmentPaths.push(outroPath);
