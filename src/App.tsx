@@ -6,17 +6,21 @@ import {
   Copy,
   Download,
   Edit3,
+  FileText,
+  FileUp,
   Film,
   FolderKanban,
   Layers,
   LayoutDashboard,
   LayoutTemplate,
+  Loader2,
   LogIn,
   LogOut,
   Menu,
   Play,
   Plus,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -47,8 +51,16 @@ import {
   getBrowserHardwareCapabilities,
   startBrowserRenderJob,
 } from './lib/browserVideoRenderer.ts';
+import {
+  extractDocumentContent,
+  type ParsedDocument,
+} from './lib/documentParser.ts';
 import { downloadVideoMp4 } from './lib/downloadVideo.ts';
-import { buildOutputFileName, generateScenePlan } from './lib/promptEngine.ts';
+import {
+  buildOutputFileName,
+  generateScenePlan,
+  type DocumentSourceSection,
+} from './lib/promptEngine.ts';
 import {
   deleteProjectFromFirestore,
   fetchUserCharacters,
@@ -142,6 +154,13 @@ export default function App() {
   const [voiceStyle, setVoiceStyle] = useState<VoiceStyle>('Friendly Robot');
   const [templateId, setTemplateId] = useState<string>('tpl-what-is-ai');
   const [autoTopic, setAutoTopic] = useState('What is AI?');
+
+  // Document Upload (PDF / PPT / Word) + Manual vs Automatic Options
+  const [parsedDoc, setParsedDoc] = useState<ParsedDocument | null>(null);
+  const [isParsingDoc, setIsParsingDoc] = useState(false);
+  const [docError, setDocError] = useState('');
+  const [manualOutlineText, setManualOutlineText] = useState('');
+  const [manualStepMode, setManualStepMode] = useState<'render_now' | 'edit_script_first'>('render_now');
 
   const isAdminUser = Boolean(
     user?.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
@@ -513,6 +532,8 @@ export default function App() {
     pTwoWay?: boolean;
     pVoice: VoiceStyle;
     pTemplateId: string;
+    sourceTitle?: string;
+    sourceSections?: DocumentSourceSection[];
     courseId?: string;
     seriesName?: string;
     episodeNumber?: number;
@@ -545,6 +566,8 @@ export default function App() {
           twoWayDialogueEnabled: twoWay,
           templateId: params.pTemplateId,
           episodeNumber: params.episodeNumber,
+          sourceTitle: params.sourceTitle,
+          sourceSections: params.sourceSections,
         }),
       }).catch(() => null);
 
@@ -565,6 +588,8 @@ export default function App() {
             secondaryCharacter: secChar,
             twoWayDialogueEnabled: twoWay,
             templateId: params.pTemplateId,
+            sourceTitle: params.sourceTitle,
+            sourceSections: params.sourceSections,
           }),
           outputFileName: buildOutputFileName(params.pName || params.pTopic, params.episodeNumber),
         };
@@ -634,11 +659,66 @@ export default function App() {
     }
   }
 
+  function parseOutlineTextToSections(
+    outlineText: string,
+    fallbackTitle: string
+  ): DocumentSourceSection[] | undefined {
+    const clean = outlineText.trim();
+    if (!clean) return undefined;
+    const blocks = clean
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    const parsed: DocumentSourceSection[] = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const lines = blocks[i].split('\n').map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) continue;
+      if (lines[0].startsWith('##')) {
+        const heading = lines[0].replace(/^#+\s*/, '').trim();
+        const content = lines.slice(1).join(' ').trim() || heading;
+        parsed.push({ heading, content });
+      } else if (lines.length > 1 && lines[0].length <= 72) {
+        parsed.push({ heading: lines[0], content: lines.slice(1).join(' ') });
+      } else {
+        parsed.push({
+          heading: `${fallbackTitle} - Point ${i + 1}`,
+          content: lines.join(' '),
+        });
+      }
+    }
+    return parsed.length > 0 ? parsed : undefined;
+  }
+
+  const handleDocumentUpload = async (file: File | null) => {
+    if (!file) return;
+    setIsParsingDoc(true);
+    setDocError('');
+    try {
+      const result = await extractDocumentContent(file);
+      setParsedDoc(result);
+      setTopic(result.title);
+      setProjectName(result.title);
+      setAutoTopic(result.title);
+      setManualOutlineText(
+        result.sections.map((s) => `## ${s.heading}\n${s.content}`).join('\n\n')
+      );
+      setStudioMessage(
+        `Loaded ${result.fileType} "${result.fileName}" (${result.sections.length} structured lesson sections). Choose Manual or Automatic video generation.`
+      );
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Unable to parse uploaded document.');
+    } finally {
+      setIsParsingDoc(false);
+    }
+  };
+
   const handleGenerateVideo = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanTopic = topic.trim() || parsedDoc?.title || 'What is Artificial Intelligence?';
+    const customSections = parseOutlineTextToSections(manualOutlineText, cleanTopic) || parsedDoc?.sections;
     await buildAndRenderProject({
-      pName: projectName.trim() || topic.trim(),
-      pTopic: topic.trim() || 'What is Artificial Intelligence?',
+      pName: projectName.trim() || cleanTopic,
+      pTopic: cleanTopic,
       pAge: ageGroup,
       pLang: language,
       pDur: durationSec,
@@ -650,22 +730,27 @@ export default function App() {
       pTwoWay: twoWayDialogueEnabled,
       pVoice: voiceStyle,
       pTemplateId: templateId,
-      startRender: true,
+      sourceTitle: parsedDoc?.title || cleanTopic,
+      sourceSections: customSections,
+      startRender: manualStepMode === 'render_now',
     });
   };
 
-  const handleAutoCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTopic = autoTopic.trim() || 'What is AI?';
+  const runAutoCreate = async (overrideDoc?: ParsedDocument | null) => {
+    const activeDoc = overrideDoc !== undefined ? overrideDoc : parsedDoc;
+    const cleanTopic = (activeDoc?.title || autoTopic.trim() || topic.trim() || 'What is AI?').trim();
     const isCode = /\b(code|coding|python|robot)\b/i.test(cleanTopic);
     const chosenChar = isCode ? DEFAULT_CHARACTERS[1] : DEFAULT_CHARACTERS[0];
     const coChar = isCode ? DEFAULT_CHARACTERS[0] : DEFAULT_CHARACTERS[1];
+    const autoSections =
+      activeDoc?.sections || parseOutlineTextToSections(manualOutlineText, cleanTopic);
+    const autoDur = autoSections && autoSections.length >= 5 ? Math.min(120, autoSections.length * 10) : 30;
     await buildAndRenderProject({
       pName: cleanTopic,
       pTopic: cleanTopic,
       pAge: '7-9',
-      pLang: 'English',
-      pDur: 30,
+      pLang: language || 'English',
+      pDur: autoDur,
       pRatio: '16:9',
       pRes: '720p',
       pFps: 24,
@@ -674,8 +759,15 @@ export default function App() {
       pTwoWay: true,
       pVoice: chosenChar.voiceStyle,
       pTemplateId: isCode ? 'tpl-coding-basics' : 'tpl-what-is-ai',
+      sourceTitle: activeDoc?.title || cleanTopic,
+      sourceSections: autoSections,
       startRender: true,
     });
+  };
+
+  const handleAutoCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runAutoCreate();
   };
 
   const handleRenderActiveProject = async () => {
@@ -1276,34 +1368,134 @@ export default function App() {
           )}
 
           {activeTab === 'create' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Primary One-Click Generator */}
-              <form
-                onSubmit={handleGenerateVideo}
-                className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
-              >
-                <div className="border-b border-slate-100 pb-4">
-                  <h2 className="font-display text-xl font-bold text-[#071B4D]">
-                    Create Educational Video
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Generates age-adapted script, structured scene prompts, bilingual subtitles, locked character continuity, and real MP4 video output via FFmpeg.
-                  </p>
+            <div className="space-y-6">
+              {/* Document Upload Bar: PDF, PowerPoint (PPT/PPTX), Word (DOC/DOCX) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 text-[#25B9E6] text-xs font-bold">
+                      <FileUp className="w-4 h-4" />
+                      DOCUMENT-TO-VIDEO STUDIO (PDF · PPT / PPTX · WORD DOC / DOCX)
+                    </div>
+                    <h2 className="font-display text-lg font-bold text-[#071B4D] mt-0.5">
+                      Upload Lesson Document — Generate Automatically or Customize Manually
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Upload a PDF, PowerPoint presentation, or Word document to extract slides and key concepts into a talking two-way cartoon video.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] cursor-pointer transition-colors whitespace-nowrap shrink-0">
+                    {isParsingDoc ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <FileUp className="w-4 h-4 text-[#25B9E6]" />
+                    )}
+                    {isParsingDoc ? 'Reading Document...' : 'Upload PDF / PPT / Word'}
+                    <input
+                      type="file"
+                      accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        void handleDocumentUpload(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#071B4D] mb-1">
-                      Educational Topic
-                    </label>
-                    <input
-                      required
-                      value={topic}
-                      onChange={(e) => setTopic(e.target.value)}
-                      placeholder="e.g. What is Artificial Intelligence?"
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
-                    />
+                {docError && (
+                  <p className="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {docError}
+                  </p>
+                )}
+
+                {parsedDoc && (
+                  <div className="bg-[#F5FAFD] border border-[#25B9E6]/50 rounded-lg p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="p-2 rounded-lg bg-[#071B4D] text-[#25B9E6] shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#071B4D] truncate">
+                          [{parsedDoc.fileType}] {parsedDoc.fileName}
+                        </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          {parsedDoc.pageOrSlideCount} pages/slides · {parsedDoc.sections.length} structured lesson scenes · {parsedDoc.wordCount} words extracted
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={() => void runAutoCreate(parsedDoc)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8] disabled:opacity-60 transition-colors whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Auto Generate from Document
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setParsedDoc(null);
+                          setManualOutlineText('');
+                        }}
+                        className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      >
+                        Clear File
+                      </button>
+                    </div>
                   </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Manual Mode Generator */}
+                <form
+                  onSubmit={handleGenerateVideo}
+                  className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+                >
+                  <div className="border-b border-slate-100 pb-4 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-[#F47B32] text-xs font-bold mb-1">
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        MANUAL CREATE MODE
+                      </div>
+                      <h2 className="font-display text-xl font-bold text-[#071B4D]">
+                        Customize Script, Characters, Format & Voice Manually
+                      </h2>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                        Educational Topic
+                      </label>
+                      <input
+                        required
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                        placeholder="e.g. What is Artificial Intelligence?"
+                        className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                        Manual Lesson Points / Script Outline (Optional — auto-filled when uploading PDF/PPT/Word)
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={manualOutlineText}
+                        onChange={(e) => setManualOutlineText(e.target.value)}
+                        placeholder={'Write manual sections or edit extracted PDF/PPT/Word text here:\n## Slide 1: What is Solar Energy?\nSunlight can be captured by solar panels to power homes cleanly.'}
+                        className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6] font-mono"
+                      />
+                    </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-[#071B4D] mb-1">
@@ -1500,76 +1692,109 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
-                  <p className="text-xs text-slate-500">
-                    Unlimited generation — powered by local FFmpeg & modular providers.
-                  </p>
-                  <button
-                    type="submit"
-                    disabled={isGenerating}
-                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors"
-                  >
-                    <Video className="w-4 h-4" />
-                    {isGenerating ? 'Preparing Pipeline...' : 'GENERATE VIDEO'}
-                  </button>
-                </div>
-              </form>
+                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="font-semibold text-[#071B4D]">Manual Output Option:</span>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="manualStepMode"
+                          checked={manualStepMode === 'render_now'}
+                          onChange={() => setManualStepMode('render_now')}
+                          className="accent-[#F47B32]"
+                        />
+                        <span>Generate & Render Video Now</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="manualStepMode"
+                          checked={manualStepMode === 'edit_script_first'}
+                          onChange={() => setManualStepMode('edit_script_first')}
+                          className="accent-[#25B9E6]"
+                        />
+                        <span>Create Script First (Edit Scenes Manually Before Render)</span>
+                      </label>
+                    </div>
 
-              {/* AUTO CREATE One-Input Panel */}
-              <div className="lg:col-span-4 space-y-5">
-                <form
-                  onSubmit={handleAutoCreate}
-                  className="bg-[#071B4D] text-white rounded-xl p-6 space-y-4"
-                >
-                  <div className="flex items-center gap-2 text-[#25B9E6]">
-                    <Sparkles className="w-4 h-4" />
-                    <span className="text-xs font-bold tracking-wide">AUTO CREATE MODE</span>
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <p className="text-xs text-slate-500">
+                        Unlimited project generation — subject to available processing resources.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={isGenerating}
+                        className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors"
+                      >
+                        <Video className="w-4 h-4" />
+                        {isGenerating
+                          ? 'Preparing Pipeline...'
+                          : manualStepMode === 'edit_script_first'
+                            ? 'CREATE MANUAL SCRIPT'
+                            : 'GENERATE VIDEO (MANUAL)'}
+                      </button>
+                    </div>
                   </div>
-                  <h3 className="font-display text-lg font-bold">
-                    Enter One Topic — Studio Decides Everything
-                  </h3>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    Automatically selects the script, locked character, voice, music, subtitles, transitions, NATTON intro/outro, and renders the MP4.
-                  </p>
-                  <input
-                    required
-                    value={autoTopic}
-                    onChange={(e) => setAutoTopic(e.target.value)}
-                    placeholder="e.g. What is AI?"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white text-[#071B4D] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isGenerating}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8] transition-colors"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    AUTO CREATE VIDEO
-                  </button>
                 </form>
 
-                {/* Active Cast Card */}
-                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                  <h4 className="font-display text-sm font-bold text-[#071B4D]">
-                    Selected Cast Continuity
-                  </h4>
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={
-                        (characters.find((c) => c.id === selectedCharacterId) || characters[0])
-                          .referenceImage
-                      }
-                      alt="Selected character"
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-lg object-cover border border-[#25B9E6]"
+                {/* AUTO CREATE One-Input Panel */}
+                <div className="lg:col-span-4 space-y-5">
+                  <form
+                    onSubmit={handleAutoCreate}
+                    className="bg-[#071B4D] text-white rounded-xl p-6 space-y-4"
+                  >
+                    <div className="flex items-center gap-2 text-[#25B9E6]">
+                      <Sparkles className="w-4 h-4" />
+                      <span className="text-xs font-bold tracking-wide">AUTOMATIC CREATE MODE</span>
+                    </div>
+                    <h3 className="font-display text-lg font-bold">
+                      {parsedDoc
+                        ? 'Auto Generate from Uploaded Document or Topic'
+                        : 'Enter One Topic — Studio Decides Everything'}
+                    </h3>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Automatically selects the script, two-way cartoon hosts, voices, lip-sync, subtitles, NATTON intro/outro, and renders the MP4.
+                    </p>
+                    <input
+                      required={!parsedDoc}
+                      value={autoTopic}
+                      onChange={(e) => setAutoTopic(e.target.value)}
+                      placeholder="e.g. What is AI?"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white text-[#071B4D] focus:outline-none"
                     />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#071B4D] truncate">
-                        {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).name}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).characterCode}
-                      </p>
+                    <button
+                      type="submit"
+                      disabled={isGenerating}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8] transition-colors"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      {parsedDoc ? 'AUTO CREATE FROM DOCUMENT' : 'AUTO CREATE VIDEO'}
+                    </button>
+                  </form>
+
+                  {/* Active Cast Card */}
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <h4 className="font-display text-sm font-bold text-[#071B4D]">
+                      Selected Cast Continuity
+                    </h4>
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={
+                          (characters.find((c) => c.id === selectedCharacterId) || characters[0])
+                            .referenceImage
+                        }
+                        alt="Selected character"
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-14 rounded-lg object-cover border border-[#25B9E6]"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#071B4D] truncate">
+                          {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).name}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).characterCode}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>

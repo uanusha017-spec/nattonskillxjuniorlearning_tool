@@ -175,6 +175,17 @@ app.post('/api/scripts/generate', (req, res) => {
       DEFAULT_CHARACTERS[1];
     const twoWayDialogueEnabled = body.twoWayDialogueEnabled !== false;
 
+    const sourceTitle = typeof body.sourceTitle === 'string' ? body.sourceTitle.slice(0, 120) : undefined;
+    const sourceSections = Array.isArray(body.sourceSections)
+      ? body.sourceSections
+          .filter((s: unknown): s is { heading: string; content: string } => {
+            if (!s || typeof s !== 'object') return false;
+            const rec = s as Record<string, unknown>;
+            return typeof rec.heading === 'string' && typeof rec.content === 'string';
+          })
+          .slice(0, 20)
+      : undefined;
+
     const scenes = generateScenePlan({
       topic,
       ageGroup,
@@ -185,6 +196,8 @@ app.post('/api/scripts/generate', (req, res) => {
       secondaryCharacter,
       twoWayDialogueEnabled,
       templateId,
+      sourceTitle,
+      sourceSections,
     });
 
     res.json({

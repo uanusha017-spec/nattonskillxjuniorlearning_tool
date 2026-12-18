@@ -290,6 +290,29 @@ export function getSceneCountForDuration(durationSec: number): number {
   return Math.min(40, Math.max(28, Math.round(durationSec / 10)));
 }
 
+export interface DocumentSourceSection {
+  heading: string;
+  content: string;
+}
+
+function summarizeDocSentence(raw: string, maxChars = 185): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const sentences = cleaned.split(/(?<=[.!?])\s+/);
+  let out = '';
+  for (const s of sentences) {
+    if ((out + ' ' + s).trim().length <= maxChars) {
+      out = (out + ' ' + s).trim();
+    } else {
+      break;
+    }
+  }
+  if (!out) {
+    out = cleaned.slice(0, maxChars).replace(/\s+\S*$/, '') + '.';
+  }
+  return out;
+}
+
 export function generateScenePlan(params: {
   topic: string;
   ageGroup: AgeGroup;
@@ -300,6 +323,8 @@ export function generateScenePlan(params: {
   secondaryCharacter?: CharacterProfile;
   twoWayDialogueEnabled?: boolean;
   templateId?: string;
+  sourceTitle?: string;
+  sourceSections?: DocumentSourceSection[];
 }): SceneItem[] {
   const character =
     params.character ||
@@ -311,9 +336,17 @@ export function generateScenePlan(params: {
     DEFAULT_CHARACTERS[1];
   const twoWay = params.twoWayDialogueEnabled !== false;
 
+  const docSections = (params.sourceSections || []).filter(
+    (s) => s.heading?.trim() && s.content?.trim()
+  );
+  const docTitle = (params.sourceTitle || params.topic).trim();
+
   const knowledge = selectTopicKnowledge(params.topic);
   const template = VIDEO_TEMPLATES.find((t) => t.id === params.templateId);
-  const targetScenes = getSceneCountForDuration(params.durationSec);
+  const targetScenes =
+    docSections.length > 0
+      ? Math.min(18, Math.max(getSceneCountForDuration(params.durationSec), docSections.length + 3))
+      : getSceneCountForDuration(params.durationSec);
 
   const baseSections: Array<{
     sectionType: SceneSectionType;
@@ -326,101 +359,190 @@ export function generateScenePlan(params: {
     emotion: string;
     camera: string;
     action: string;
-  }> = [
-    {
+  }> = [];
+
+  if (docSections.length > 0) {
+    const firstSummary = summarizeDocSentence(docSections[0].content, 150);
+    baseSections.push({
       sectionType: 'Hook',
-      title: 'Curious Opening Hook',
-      en: adaptSentenceForAge(knowledge.hookEn, params.ageGroup),
-      kn: knowledge.hookKn,
-      coEn: adaptSentenceForAge(knowledge.hookCoEn, params.ageGroup),
-      coKn: knowledge.hookCoKn,
+      title: `Exploring ${docTitle}`,
+      en: adaptSentenceForAge(
+        `Hey explorers! Today we are diving into "${docTitle}". ${firstSummary}`,
+        params.ageGroup
+      ),
+      kn: `ನಮಸ್ಕಾರ ಗೆಳೆಯರೇ! ಇಂದು ನಾವು "${docTitle}" ಬಗ್ಗೆ ಸುಲಭವಾಗಿ ಕಲಿಯೋಣ!`,
+      coEn: adaptSentenceForAge(
+        `Ooh, that looks super interesting! Walk us through each key idea step by step!`,
+        params.ageGroup
+      ),
+      coKn: `ಅರೆ ವಾಹ್! ಪ್ರತಿಯೊಂದು ಮುಖ್ಯ ಅಂಶವನ್ನು ಹಂತ-ಹಂತವಾಗಿ ತಿಳಿಸಿಕೊಡಿ!`,
       keyword: 'DISCOVER',
       emotion: 'Excited & Curious',
       camera: 'Gentle push-in medium close-up',
-      action: 'Waving cheerfully and pointing toward a floating cyan curiosity spark',
-    },
-    {
-      sectionType: 'Introduction',
-      title: `Introducing ${params.topic}`,
-      en: adaptSentenceForAge(knowledge.introEn, params.ageGroup),
-      kn: knowledge.introKn,
-      coEn: adaptSentenceForAge(knowledge.introCoEn, params.ageGroup),
-      coKn: knowledge.introCoKn,
-      keyword: 'LEARN',
-      emotion: 'Warm & Welcoming',
-      camera: 'Balanced 3/4 classroom medium shot',
-      action: 'Presenting an illuminated holographic topic board beside the character',
-    },
-  ];
-
-  const mainConceptsNeeded = Math.max(1, targetScenes - 5);
-  for (let i = 0; i < mainConceptsNeeded; i++) {
-    const concept = knowledge.concepts[i % knowledge.concepts.length];
-    const partSuffix = mainConceptsNeeded > 2 ? ` (Part ${i + 1})` : '';
-    baseSections.push({
-      sectionType: 'Main Concept',
-      title: `${concept.title}${partSuffix}`,
-      en: adaptSentenceForAge(concept.en, params.ageGroup),
-      kn: concept.kn,
-      coEn: adaptSentenceForAge(concept.coEn, params.ageGroup),
-      coKn: concept.coKn,
-      keyword: concept.keyword,
-      emotion: 'Focused & Encouraging',
-      camera: i % 2 === 0 ? 'Slow lateral pan with visual diagram' : 'Steady waist-up studio framing',
-      action: 'Explaining visual pattern blocks and glowing interactive diagrams',
+      action: 'Introducing the uploaded lesson slides with animated curiosity sparks',
     });
-  }
 
-  baseSections.push(
-    {
-      sectionType: 'Real-World Example',
-      title: 'Real-World Everyday Connection',
-      en: adaptSentenceForAge(knowledge.exampleEn, params.ageGroup),
-      kn: knowledge.exampleKn,
-      coEn: adaptSentenceForAge(knowledge.exampleCoEn, params.ageGroup),
-      coKn: knowledge.exampleCoKn,
-      keyword: 'REAL WORLD',
-      emotion: 'Delighted Discovery',
-      camera: 'Wide collaborative discovery view',
-      action: 'Demonstrating a kid-friendly everyday example on a holographic tablet',
-    },
-    {
-      sectionType: 'Interactive Question',
-      title: 'Think & Share Pause',
-      en: adaptSentenceForAge(knowledge.questionEn, params.ageGroup),
-      kn: knowledge.questionKn,
-      coEn: adaptSentenceForAge(knowledge.questionCoEn, params.ageGroup),
-      coKn: knowledge.questionCoKn,
-      keyword: 'YOUR TURN',
-      emotion: 'Playful Questioning',
-      camera: 'Direct eye-level engagement shot',
-      action: 'Tilting head warmly with an orange question highlight icon',
-    },
-    {
-      sectionType: 'Conclusion',
-      title: 'Key Takeaway Recap',
-      en: adaptSentenceForAge(knowledge.conclusionEn, params.ageGroup),
-      kn: knowledge.conclusionKn,
-      coEn: adaptSentenceForAge(knowledge.conclusionCoEn, params.ageGroup),
-      coKn: knowledge.conclusionCoKn,
-      keyword: 'INNOVATE',
-      emotion: 'Proud & Inspiring',
-      camera: 'Smooth pull-back classroom view',
-      action: 'Summarizing the lesson milestones with cheerful gestures',
-    },
-    {
-      sectionType: 'Call to Action',
-      title: 'NATTON SkillX Junior Outro',
-      en: 'Keep learning, keep exploring, and keep creating with NATTON SkillX Junior!',
-      kn: 'ಕಲಿಯುತ್ತಿರಿ, ಅನ್ವೇಷಿಸುತ್ತಿರಿ, NATTON SkillX Junior ಜೊತೆ ಸೃಷ್ಟಿಸುತ್ತಿರಿ!',
-      coEn: 'Ask us anything in the two-way chat below—see you in the next episode!',
-      coKn: 'ಕೆಳಗಿನ ಸಂವಾದದಲ್ಲಿ ನಿಮ್ಮ ಪ್ರಶ್ನೆ ಕೇಳಿ—ಮುಂದಿನ ಸಂಚಿಕೆಯಲ್ಲಿ ಸಿಗೋಣ!',
-      keyword: 'CREATE',
-      emotion: 'Celebratory',
-      camera: 'Clean centered studio sign-off',
-      action: 'High-five wave beside the NATTON SkillX Junior emblem',
+    const usableDocCount = Math.max(1, targetScenes - 3);
+    for (let i = 0; i < usableDocCount; i++) {
+      const src = docSections[i % docSections.length];
+      const snippet = summarizeDocSentence(src.content, 175);
+      const kwToken =
+        src.heading
+          .replace(/[^a-zA-Z0-9\s]/g, ' ')
+          .trim()
+          .split(/\s+/)
+          .find((w) => w.length >= 4)
+          ?.toUpperCase() || `PART ${i + 1}`;
+
+      const coResponses = [
+        `Oh, I get it now! So "${src.heading}" helps explain how everything connects together!`,
+        `Wait—that makes "${src.heading}" so easy to picture! What comes next in our lesson?`,
+        `Awesome explanation! Kids can remember "${src.heading}" right away with that clear idea!`,
+      ];
+
+      baseSections.push({
+        sectionType: i === 0 ? 'Introduction' : 'Main Concept',
+        title: src.heading.slice(0, 64),
+        en: adaptSentenceForAge(`Let us look at ${src.heading}: ${snippet}`, params.ageGroup),
+        kn: `${src.heading}: ${snippet}`,
+        coEn: adaptSentenceForAge(coResponses[i % coResponses.length], params.ageGroup),
+        coKn: `${src.heading} ತುಂಬಾ ಸುಲಭವಾಗಿ ಅರ್ಥವಾಗುವಂತಿದೆ! ಮುಂದಿನ ಭಾಗ ನೋಡೋಣವೇ?`,
+        keyword: kwToken.slice(0, 14),
+        emotion: 'Focused & Encouraging',
+        camera: i % 2 === 0 ? 'Slow lateral pan with visual diagram' : 'Balanced 3/4 classroom medium shot',
+        action: `Explaining "${src.heading}" with glowing NATTON visual lesson cards`,
+      });
     }
-  );
+
+    baseSections.push(
+      {
+        sectionType: 'Interactive Question',
+        title: `Quick Recap on ${docTitle.slice(0, 40)}`,
+        en: adaptSentenceForAge(
+          `Pop quiz time! Which part of "${docTitle}" surprised you the most today?`,
+          params.ageGroup
+        ),
+        kn: `ಚಿಕ್ಕ ಪ್ರಶ್ನೆ! "${docTitle}" ಪಾಠದಲ್ಲಿ ನಿಮಗೆ ಯಾವ ಅಂಶ ಹೆಚ್ಚು ಇಷ್ಟವಾಯಿತು?`,
+        coEn: adaptSentenceForAge(
+          `I loved "${docSections[0].heading}"—and you can ask us any question in the chat below!`,
+          params.ageGroup
+        ),
+        coKn: `ನನಗೆ "${docSections[0].heading}" ತುಂಬಾ ಇಷ್ಟವಾಯಿತು! ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಕೆಳಗೆ ಕೇಳಿ!`,
+        keyword: 'YOUR TURN',
+        emotion: 'Playful Questioning',
+        camera: 'Direct eye-level engagement shot',
+        action: 'Smiling warmly with an animated quiz callout card',
+      },
+      {
+        sectionType: 'Call to Action',
+        title: 'NATTON SkillX Junior Outro',
+        en: `Great job finishing "${docTitle}"! Keep learning and creating with NATTON SkillX Junior!`,
+        kn: `ಅದ್ಭುತ! "${docTitle}" ಪಾಠವನ್ನು ಪೂರ್ಣಗೊಳಿಸಿದ್ದೀರಿ. NATTON SkillX Junior ಜೊತೆ ಕಲಿಯುತ್ತಿರಿ!`,
+        coEn: 'See you in the next cartoon lesson—stay curious every day!',
+        coKn: 'ಮುಂದಿನ ಕಾರ್ಟೂನ್ ಪಾಠದಲ್ಲಿ ಸಿಗೋಣ—ಪ್ರತಿ ದಿನ ಕುತೂಹಲದಿಂದ ಕಲಿಯಿರಿ!',
+        keyword: 'CREATE',
+        emotion: 'Celebratory',
+        camera: 'Clean centered studio sign-off',
+        action: 'High-five wave beside the NATTON SkillX Junior emblem',
+      }
+    );
+  } else {
+    baseSections.push(
+      {
+        sectionType: 'Hook',
+        title: 'Curious Opening Hook',
+        en: adaptSentenceForAge(knowledge.hookEn, params.ageGroup),
+        kn: knowledge.hookKn,
+        coEn: adaptSentenceForAge(knowledge.hookCoEn, params.ageGroup),
+        coKn: knowledge.hookCoKn,
+        keyword: 'DISCOVER',
+        emotion: 'Excited & Curious',
+        camera: 'Gentle push-in medium close-up',
+        action: 'Waving cheerfully and pointing toward a floating cyan curiosity spark',
+      },
+      {
+        sectionType: 'Introduction',
+        title: `Introducing ${params.topic}`,
+        en: adaptSentenceForAge(knowledge.introEn, params.ageGroup),
+        kn: knowledge.introKn,
+        coEn: adaptSentenceForAge(knowledge.introCoEn, params.ageGroup),
+        coKn: knowledge.introCoKn,
+        keyword: 'LEARN',
+        emotion: 'Warm & Welcoming',
+        camera: 'Balanced 3/4 classroom medium shot',
+        action: 'Presenting an illuminated holographic topic board beside the character',
+      }
+    );
+
+    const mainConceptsNeeded = Math.max(1, targetScenes - 5);
+    for (let i = 0; i < mainConceptsNeeded; i++) {
+      const concept = knowledge.concepts[i % knowledge.concepts.length];
+      const partSuffix = mainConceptsNeeded > 2 ? ` (Part ${i + 1})` : '';
+      baseSections.push({
+        sectionType: 'Main Concept',
+        title: `${concept.title}${partSuffix}`,
+        en: adaptSentenceForAge(concept.en, params.ageGroup),
+        kn: concept.kn,
+        coEn: adaptSentenceForAge(concept.coEn, params.ageGroup),
+        coKn: concept.coKn,
+        keyword: concept.keyword,
+        emotion: 'Focused & Encouraging',
+        camera: i % 2 === 0 ? 'Slow lateral pan with visual diagram' : 'Steady waist-up studio framing',
+        action: 'Explaining visual pattern blocks and glowing interactive diagrams',
+      });
+    }
+
+    baseSections.push(
+      {
+        sectionType: 'Real-World Example',
+        title: 'Real-World Everyday Connection',
+        en: adaptSentenceForAge(knowledge.exampleEn, params.ageGroup),
+        kn: knowledge.exampleKn,
+        coEn: adaptSentenceForAge(knowledge.exampleCoEn, params.ageGroup),
+        coKn: knowledge.exampleCoKn,
+        keyword: 'REAL WORLD',
+        emotion: 'Delighted Discovery',
+        camera: 'Wide collaborative discovery view',
+        action: 'Demonstrating a kid-friendly everyday example on a holographic tablet',
+      },
+      {
+        sectionType: 'Interactive Question',
+        title: 'Think & Share Pause',
+        en: adaptSentenceForAge(knowledge.questionEn, params.ageGroup),
+        kn: knowledge.questionKn,
+        coEn: adaptSentenceForAge(knowledge.questionCoEn, params.ageGroup),
+        coKn: knowledge.questionCoKn,
+        keyword: 'YOUR TURN',
+        emotion: 'Playful Questioning',
+        camera: 'Direct eye-level engagement shot',
+        action: 'Tilting head warmly with an orange question highlight icon',
+      },
+      {
+        sectionType: 'Conclusion',
+        title: 'Key Takeaway Recap',
+        en: adaptSentenceForAge(knowledge.conclusionEn, params.ageGroup),
+        kn: knowledge.conclusionKn,
+        coEn: adaptSentenceForAge(knowledge.conclusionCoEn, params.ageGroup),
+        coKn: knowledge.conclusionCoKn,
+        keyword: 'INNOVATE',
+        emotion: 'Proud & Inspiring',
+        camera: 'Smooth pull-back classroom view',
+        action: 'Summarizing the lesson milestones with cheerful gestures',
+      },
+      {
+        sectionType: 'Call to Action',
+        title: 'NATTON SkillX Junior Outro',
+        en: 'Keep learning, keep exploring, and keep creating with NATTON SkillX Junior!',
+        kn: 'ಕಲಿಯುತ್ತಿರಿ, ಅನ್ವೇಷಿಸುತ್ತಿರಿ, NATTON SkillX Junior ಜೊತೆ ಸೃಷ್ಟಿಸುತ್ತಿರಿ!',
+        coEn: 'Ask us anything in the two-way chat below—see you in the next episode!',
+        coKn: 'ಕೆಳಗಿನ ಸಂವಾದದಲ್ಲಿ ನಿಮ್ಮ ಪ್ರಶ್ನೆ ಕೇಳಿ—ಮುಂದಿನ ಸಂಚಿಕೆಯಲ್ಲಿ ಸಿಗೋಣ!',
+        keyword: 'CREATE',
+        emotion: 'Celebratory',
+        camera: 'Clean centered studio sign-off',
+        action: 'High-five wave beside the NATTON SkillX Junior emblem',
+      }
+    );
+  }
 
   const finalSections = baseSections.slice(0, Math.max(4, targetScenes));
   const avgSec = Math.max(3, Math.round(params.durationSec / finalSections.length));
