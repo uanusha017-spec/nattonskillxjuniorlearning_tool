@@ -14,6 +14,7 @@ import type {
 import { ensureMp4FileName } from './downloadVideo.ts';
 import { savePermanentVideoBlob } from './localVideoArchive.ts';
 import { buildOutputFileName } from './promptEngine.ts';
+import { drawThumbnailVariantOnCanvas } from './thumbnailGenerator.ts';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -195,56 +196,25 @@ function generateBrowserThumbnails(
   charImg: HTMLImageElement | null,
   logoImg: HTMLImageElement | null,
   project: VideoProject
-): string[] {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return [];
-
-  const variants = [
-    { bg: 'rgba(7,27,77,0.78)', accent: '#25B9E6', label: 'NATTON SKILLX JUNIOR' },
-    { bg: 'rgba(11,36,92,0.78)', accent: '#F47B32', label: `AGE ${project.ageGroup} EDITION` },
-    { bg: 'rgba(17,46,110,0.78)', accent: '#20C5D8', label: `${project.language.toUpperCase()} LESSON` },
-  ];
-
-  return variants.map((v) => {
-    ctx.fillStyle = '#071B4D';
-    ctx.fillRect(0, 0, 1280, 720);
-    if (envImg) {
-      ctx.drawImage(envImg, 0, 0, 1280, 720);
-    }
-    ctx.fillStyle = v.bg;
-    ctx.fillRect(0, 0, 1280, 720);
-
-    if (logoImg) {
-      const lw = 300;
-      const lh = (logoImg.height / Math.max(1, logoImg.width)) * lw;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(54, 44, lw + 24, lh + 20);
-      ctx.drawImage(logoImg, 66, 54, lw, lh);
-    }
-
-    if (charImg) {
-      ctx.fillStyle = v.accent;
-      ctx.fillRect(814, 159, 402, 402);
-      ctx.drawImage(charImg, 820, 165, 390, 390);
-    }
-
-    ctx.fillStyle = v.accent;
-    ctx.fillRect(64, 224, 140, 8);
-    ctx.font = 'bold 26px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(v.label, 64, 272);
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 52px "Plus Jakarta Sans", sans-serif';
-    const lines = wrapTextLines(ctx, project.topic, 680);
-    lines.forEach((line, idx) => {
-      ctx.fillText(line, 64, 348 + idx * 64);
+): { dataUrls: string[]; canvases: HTMLCanvasElement[] } {
+  const canvases: HTMLCanvasElement[] = [];
+  const dataUrls: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    drawThumbnailVariantOnCanvas({
+      canvas,
+      envImg,
+      charImg,
+      logoImg,
+      project,
+      variantIndex: i,
     });
-
-    return canvas.toDataURL('image/jpeg', 0.86);
-  });
+    canvases.push(canvas);
+    dataUrls.push(canvas.toDataURL('image/jpeg', 0.88));
+  }
+  return { dataUrls, canvases };
 }
 
 export function getBrowserHardwareCapabilities(): HardwareCapabilities {
@@ -711,7 +681,10 @@ export async function startBrowserRenderJob(params: {
     ...project.scenes.map((s) => loadImage(s.environmentImage)),
   ]);
 
-  state.thumbnails = generateBrowserThumbnails(envImgs[0] || null, primaryImg, logoImg, project);
+  const generatedThumbs = generateBrowserThumbnails(envImgs[0] || null, primaryImg, logoImg, project);
+  const selectedThumbIdx = Math.min(2, Math.max(0, Number(project.selectedThumbnailIndex) || 0));
+  const selectedThumbCanvas = generatedThumbs.canvases[selectedThumbIdx] || generatedThumbs.canvases[0] || null;
+  state.thumbnails = generatedThumbs.dataUrls;
   state.status = 'Generating Voice';
   state.progress = 12;
   state.currentStepLabel = 'Synthesizing intro & dialogue human voiceovers';
@@ -913,6 +886,19 @@ export async function startBrowserRenderJob(params: {
     const tSec = Math.max(0, globalSec - seg.startSec);
 
     if (seg.kind === 'intro') {
+      if (selectedThumbCanvas && tSec < 0.65) {
+        ctx.fillStyle = '#071B4D';
+        ctx.fillRect(0, 0, width, height);
+        const aspectRatioThumb = 1280 / 720;
+        let dw = width;
+        let dh = dw / aspectRatioThumb;
+        if (dh > height) {
+          dh = height;
+          dw = dh * aspectRatioThumb;
+        }
+        ctx.drawImage(selectedThumbCanvas, (width - dw) / 2, (height - dh) / 2, dw, dh);
+        return;
+      }
       ctx.fillStyle = '#F5FAFD';
       ctx.fillRect(0, 0, width, height);
       if (logoImg) {

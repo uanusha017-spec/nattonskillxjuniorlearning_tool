@@ -10,11 +10,12 @@ import {
   Play,
   RotateCcw,
   Send,
+  Share2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
-import { downloadVideoMp4 } from '../lib/downloadVideo.ts';
+import { downloadVideoMp4, shareVideoMp4 } from '../lib/downloadVideo.ts';
 import { generateInteractiveCharacterReply } from '../lib/promptEngine.ts';
 import type {
   BrandSettings,
@@ -34,6 +35,7 @@ interface Props {
   secondaryCharacter?: CharacterProfile;
   brandSettings: BrandSettings;
   renderJob?: RenderJobState | null;
+  selectedThumbnailUrl?: string;
   activeSceneIndex: number;
   onSelectScene: (idx: number) => void;
 }
@@ -213,6 +215,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   secondaryCharacter,
   brandSettings,
   renderJob,
+  selectedThumbnailUrl,
   activeSceneIndex,
   onSelectScene,
 }) => {
@@ -221,6 +224,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [audioReadyCount, setAudioReadyCount] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
 
   const [primaryViseme, setPrimaryViseme] = useState<VisemeState>('smile');
   const [secondaryViseme, setSecondaryViseme] = useState<VisemeState>('smile');
@@ -1019,6 +1023,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
               ref={videoRef}
               key={renderJob.mp4Url + renderJob.updatedAt}
               src={renderJob.mp4Url}
+              poster={selectedThumbnailUrl || undefined}
               controls
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
@@ -1243,26 +1248,48 @@ export const StagePreviewPlayer: React.FC<Props> = ({
         </div>
 
         {mp4Ready && renderJob?.mp4Url && (
-          <button
-            type="button"
-            disabled={isDownloading}
-            onClick={() => {
-              setIsDownloading(true);
-              void downloadVideoMp4(renderJob.mp4Url!, renderJob.outputFileName).finally(() =>
-                setIsDownloading(false)
-              );
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-          >
-            {isDownloading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            {isDownloading
-              ? 'Downloading MP4...'
-              : `Download MP4 (${renderJob.fileSizeBytes ? `${Math.round(renderJob.fileSizeBytes / 1024)} KB` : 'Ready'})`}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isSharing}
+              onClick={() => {
+                setIsSharing(true);
+                void shareVideoMp4(
+                  renderJob.mp4Url!,
+                  renderJob.outputFileName,
+                  project.name
+                ).finally(() => setIsSharing(false));
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {isSharing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5 text-[#25B9E6]" />
+              )}
+              {isSharing ? 'Preparing Share...' : 'Share Video'}
+            </button>
+            <button
+              type="button"
+              disabled={isDownloading}
+              onClick={() => {
+                setIsDownloading(true);
+                void downloadVideoMp4(renderJob.mp4Url!, renderJob.outputFileName).finally(() =>
+                  setIsDownloading(false)
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {isDownloading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {isDownloading
+                ? 'Downloading MP4...'
+                : `Download MP4 (${renderJob.fileSizeBytes ? `${Math.round(renderJob.fileSizeBytes / 1024)} KB` : 'Ready'})`}
+            </button>
+          </div>
         )}
       </div>
 

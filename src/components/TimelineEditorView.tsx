@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Image as ImageIcon,
   Layers,
   RefreshCw,
@@ -10,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { MUSIC_LIBRARY, NATTON_ENVIRONMENTS, VOICE_LIBRARY } from '../data/studioDefaults.ts';
+import { downloadThumbnailJpg, generateClientThumbnailSet } from '../lib/thumbnailGenerator.ts';
 import type {
   BrandSettings,
   CharacterProfile,
@@ -55,8 +57,39 @@ export const TimelineEditorView: React.FC<Props> = ({
 }) => {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [showPromptInspector, setShowPromptInspector] = useState(false);
+  const [fallbackThumbs, setFallbackThumbs] = useState<string[]>([]);
+  const [brokenIndices, setBrokenIndices] = useState<Record<number, boolean>>({});
 
   const activeScene = project.scenes[activeSceneIndex] || project.scenes[0];
+
+  useEffect(() => {
+    let cancelled = false;
+    setBrokenIndices({});
+    void generateClientThumbnailSet(project, character).then((res) => {
+      if (!cancelled) setFallbackThumbs(res.dataUrls);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.topic, project.ageGroup, project.language, character.id]);
+
+  const rawThumbs = renderJob?.thumbnails && renderJob.thumbnails.length > 0
+    ? renderJob.thumbnails
+    : fallbackThumbs;
+
+  const displayThumbs = [0, 1, 2].map((idx) => {
+    if (brokenIndices[idx] && fallbackThumbs[idx]) {
+      return fallbackThumbs[idx];
+    }
+    const candidate = rawThumbs[idx] || fallbackThumbs[idx] || '';
+    if (!candidate) return '';
+    if (candidate.startsWith('data:') || candidate.startsWith('blob:')) {
+      return candidate;
+    }
+    return renderJob?.updatedAt ? `${candidate}?t=${encodeURIComponent(renderJob.updatedAt)}` : candidate;
+  });
+
+  const selectedThumbUrl = displayThumbs[project.selectedThumbnailIndex] || displayThumbs[0] || '';
 
   return (
     <div className="space-y-6">
@@ -89,27 +122,46 @@ export const TimelineEditorView: React.FC<Props> = ({
             secondaryCharacter={secondaryCharacter}
             brandSettings={brandSettings}
             renderJob={renderJob}
+            selectedThumbnailUrl={selectedThumbUrl}
             activeSceneIndex={activeSceneIndex}
             onSelectScene={onSelectScene}
           />
 
-          {/* Automatic 3 Thumbnails */}
-          {renderJob?.thumbnails && renderJob.thumbnails.length > 0 && (
+          {/* Automatic 3 Thumbnails (Embedded onto MP4 Cover & Frame 0 for Sharing) */}
+          {displayThumbs.some(Boolean) && (
             <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="font-display text-sm font-bold text-[#071B4D]">
-                  Automatic NATTON SkillX Junior Thumbnails (Select 1)
-                </h3>
-                <span className="text-xs text-slate-500">
-                  Selected: Option {project.selectedThumbnailIndex + 1}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#071B4D]">
+                    Automatic NATTON SkillX Junior Thumbnails (Select 1)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Selected option is embedded directly onto the downloaded MP4 so it appears when sharing videos.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-slate-500">
+                    Selected: Option {project.selectedThumbnailIndex + 1}
+                  </span>
+                  {selectedThumbUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void downloadThumbnailJpg(selectedThumbUrl, project.name, project.selectedThumbnailIndex)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 text-[#071B4D] hover:border-[#25B9E6] bg-[#F5FAFD]"
+                    >
+                      <Download className="w-3 h-3" />
+                      Download JPG
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {renderJob.thumbnails.map((thumbUrl, idx) => {
+                {displayThumbs.map((thumbUrl, idx) => {
+                  if (!thumbUrl) return null;
                   const selected = project.selectedThumbnailIndex === idx;
                   return (
                     <button
-                      key={thumbUrl}
+                      key={`thumb-opt-${idx}`}
                       type="button"
                       onClick={() => onUpdateProject({ selectedThumbnailIndex: idx })}
                       className={`group text-left rounded-lg overflow-hidden border transition-all ${
@@ -120,9 +172,10 @@ export const TimelineEditorView: React.FC<Props> = ({
                     >
                       <div className="aspect-video bg-[#071B4D] relative">
                         <img
-                          src={`${thumbUrl}?t=${renderJob.updatedAt}`}
+                          src={thumbUrl}
                           alt={`Thumbnail Option ${idx + 1}`}
                           referrerPolicy="no-referrer"
+                          onError={() => setBrokenIndices((prev) => ({ ...prev, [idx]: true }))}
                           className="w-full h-full object-cover"
                         />
                       </div>

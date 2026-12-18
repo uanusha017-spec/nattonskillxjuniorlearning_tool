@@ -93,7 +93,9 @@ export async function runQualityControlChecks(params: {
       params.mp4Path,
     ]);
     const parsed = JSON.parse(stdout) as FfprobeResult;
-    const videoStream = parsed.streams?.find((st) => st.codec_type === 'video');
+    const videoStream =
+      parsed.streams?.find((st) => st.codec_type === 'video' && st.codec_name === 'h264') ||
+      parsed.streams?.find((st) => st.codec_type === 'video');
     const audioStream = parsed.streams?.find((st) => st.codec_type === 'audio');
     const duration = Number(parsed.format?.duration || 0);
 

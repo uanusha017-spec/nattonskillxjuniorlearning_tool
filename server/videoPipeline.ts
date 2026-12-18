@@ -199,6 +199,7 @@ async function renderIntroSegment(params: {
   voiceStyle: VideoProject['voiceStyle'];
   ageGroup: VideoProject['ageGroup'];
   logoPath: string;
+  posterThumbPath?: string;
 }): Promise<void> {
   const titleFile = path.join(params.jobDir, 'intro_title.txt');
   const subFile = path.join(params.jobDir, 'intro_sub.txt');
@@ -213,7 +214,7 @@ async function renderIntroSegment(params: {
     voiceStyle: params.voiceStyle,
     ageGroup: params.ageGroup,
   });
-  const introDur = Math.max(2.6, Number((introSpeech.durationSec + 0.35).toFixed(2)));
+  const introDur = Math.max(2.8, Number((introSpeech.durationSec + 0.45).toFixed(2)));
 
   const logoW = Math.round(params.width * 0.5);
   const barW = Math.round(params.width * 0.42);
@@ -222,32 +223,52 @@ async function renderIntroSegment(params: {
   const titleY = Math.round(params.height * 0.69);
   const subY = Math.round(params.height * 0.77);
 
-  const filter = [
-    `[1:v]scale=${logoW}:-1,format=rgba,fade=t=in:st=0:d=0.45[logo]`,
+  const hasPoster = Boolean(params.posterThumbPath && fs.existsSync(params.posterThumbPath));
+  const introFilters: string[] = [
+    `[1:v]scale=${logoW}:-1,format=rgba,fade=t=in:st=0.55:d=0.35[logo]`,
     `[0:v][logo]overlay=(W-w)/2:H*0.26[bg1]`,
     `[bg1]drawbox=x=${barX}:y=${barY}:w=${barW}:h=6:color=0x25B9E6:t=fill,` +
       `drawbox=x=${barX}:y=${barY}:w=${Math.round(barW * 0.35)}:h=6:color=0xF47B32:t=fill,` +
       `drawtext=fontfile=${FONT_BOLD}:textfile=${titleFile}:fontcolor=0x071B4D:fontsize=${Math.round(params.width * 0.032)}:x=(w-text_w)/2:y=${titleY},` +
-      `drawtext=fontfile=${FONT_REGULAR}:textfile=${subFile}:fontcolor=0x20C5D8:fontsize=${Math.round(params.width * 0.02)}:x=(w-text_w)/2:y=${subY}[vout]`,
+      `drawtext=fontfile=${FONT_REGULAR}:textfile=${subFile}:fontcolor=0x20C5D8:fontsize=${Math.round(params.width * 0.02)}:x=(w-text_w)/2:y=${subY}[card]`,
+  ];
+
+  if (hasPoster) {
+    introFilters.push(
+      `[4:v]scale=${params.width}:${params.height}:force_original_aspect_ratio=decrease,pad=${params.width}:${params.height}:(ow-iw)/2:(oh-ih)/2:0x071B4D,setsar=1[poster]`,
+      `[card][poster]overlay=0:0:enable='lt(t,0.65)'[vout]`
+    );
+  } else {
+    introFilters.push(`[card]null[vout]`);
+  }
+
+  introFilters.push(
     `[3:a]apad=whole_dur=${introDur},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.55[voice]`,
     `[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.35[chime]`,
-    `[voice][chime]amix=inputs=2:duration=first:normalize=0[aout]`,
-  ].join(';');
+    `[voice][chime]amix=inputs=2:duration=first:normalize=0[aout]`
+  );
 
-  await execFileAsync('ffmpeg', [
+  const args: string[] = [
     '-y',
     '-f', 'lavfi', '-i', `color=c=0xF5FAFD:s=${params.width}x${params.height}:d=${introDur}:r=${params.fps}`,
     '-loop', '1', '-t', String(introDur), '-i', params.logoPath,
     '-f', 'lavfi', '-i', `aevalsrc=0.05*sin(2*PI*523.25*t)*exp(-1.5*t)+0.04*sin(2*PI*659.25*t)*exp(-1.2*(t-0.25)):d=${introDur}:s=44100`,
     '-i', introSpeech.wavPath,
-    '-filter_complex', filter,
+  ];
+  if (hasPoster && params.posterThumbPath) {
+    args.push('-loop', '1', '-t', String(introDur), '-i', params.posterThumbPath);
+  }
+  args.push(
+    '-filter_complex', introFilters.join(';'),
     '-map', '[vout]',
     '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
     '-t', String(introDur),
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-    params.outPath,
-  ]);
+    params.outPath
+  );
+
+  await execFileAsync('ffmpeg', args);
 }
 
 async function renderOutroSegment(params: {
@@ -567,9 +588,19 @@ function characterImageOf(c: CharacterProfile): string {
   return c.referenceImage || DEFAULT_CHARACTERS[0].referenceImage;
 }
 
-async function concatSegments(segmentPaths: string[], listPath: string, outMp4: string): Promise<void> {
+async function concatSegments(
+  segmentPaths: string[],
+  listPath: string,
+  outMp4: string,
+  coverThumbPath?: string
+): Promise<void> {
   const concatLines = segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n');
   fs.writeFileSync(listPath, concatLines, 'utf8');
+
+  const rawMp4 = coverThumbPath && fs.existsSync(coverThumbPath)
+    ? `${outMp4}.raw.mp4`
+    : outMp4;
+
   await execFileAsync('ffmpeg', [
     '-y',
     '-f', 'concat',
@@ -578,8 +609,38 @@ async function concatSegments(segmentPaths: string[], listPath: string, outMp4: 
     '-c:v', 'copy',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-movflags', '+faststart',
-    outMp4,
+    rawMp4,
   ]);
+
+  if (coverThumbPath && fs.existsSync(coverThumbPath)) {
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-i', rawMp4,
+      '-i', coverThumbPath,
+      '-map', '0:v:0',
+      '-map', '0:a:0',
+      '-map', '1:v:0',
+      '-c:v:0', 'copy',
+      '-c:a:0', 'copy',
+      '-c:v:1', 'copy',
+      '-disposition:v:1', 'attached_pic',
+      '-movflags', '+faststart',
+      outMp4,
+    ]);
+    try {
+      fs.unlinkSync(rawMp4);
+    } catch {
+      // Ignore temp cleanup
+    }
+  }
+}
+
+function readThumbnailDataUrls(jobDir: string, thumbNames: string[]): string[] {
+  return thumbNames.map((name) => {
+    const filePath = path.join(jobDir, name);
+    const b64 = fs.readFileSync(filePath).toString('base64');
+    return `data:image/jpeg;base64,${b64}`;
+  });
 }
 
 async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
@@ -597,7 +658,20 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
   };
 
   try {
-    update('Preparing', 8, 'Preparing NATTON SkillX Junior assets & locked character reference');
+    update('Preparing', 8, 'Generating 3 NATTON SkillX Junior cover thumbnails & locked character assets');
+    const thumbNames = await generateThreeThumbnails({
+      jobDir,
+      project,
+      character,
+      logoPath,
+    });
+    job.state.thumbnails = readThumbnailDataUrls(jobDir, thumbNames);
+
+    const selectedIdx = Math.min(
+      thumbNames.length - 1,
+      Math.max(0, Number(project.selectedThumbnailIndex) || 0)
+    );
+    const selectedThumbPath = path.join(jobDir, thumbNames[selectedIdx]);
     const segmentPaths: string[] = [];
 
     if (project.introEnabled) {
@@ -614,6 +688,7 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
         voiceStyle: project.voiceStyle,
         ageGroup: project.ageGroup,
         logoPath,
+        posterThumbPath: selectedThumbPath,
       });
       segmentPaths.push(introPath);
     }
@@ -677,17 +752,8 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
 
     job.segmentPaths = segmentPaths;
 
-    update('Rendering', 88, 'Stitching scenes and synchronizing AAC audio track');
-    await concatSegments(segmentPaths, path.join(jobDir, 'concat.txt'), outMp4);
-
-    update('Finalizing', 94, 'Generating 3 NATTON SkillX Junior thumbnails & running Quality Control');
-    const thumbNames = await generateThreeThumbnails({
-      jobDir,
-      project,
-      character,
-      logoPath,
-    });
-    job.state.thumbnails = thumbNames.map((_, idx) => `/api/jobs/${job.state.jobId}/thumbnails/${idx}`);
+    update('Finalizing', 90, 'Embedding selected share thumbnail & synchronizing AAC audio track');
+    await concatSegments(segmentPaths, path.join(jobDir, 'concat.txt'), outMp4, selectedThumbPath);
 
     const qc = await runQualityControlChecks({
       mp4Path: outMp4,
@@ -700,7 +766,7 @@ async function executeRenderPipeline(job: InternalJobRecord): Promise<void> {
     job.state.fileSizeBytes = stats.size;
     job.state.mp4Url = `/api/jobs/${job.state.jobId}/video`;
 
-    update('Completed', 100, 'MP4 video rendered and verified cleanly.');
+    update('Completed', 100, 'MP4 video rendered with embedded share thumbnail & voiceover.');
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'FFmpeg rendering error.';
     job.state.status = 'Failed';
@@ -801,7 +867,14 @@ export async function regenerateSingleSceneInJob(
   });
 
   const outMp4 = path.join(record.jobDir, 'final.mp4');
-  await concatSegments(record.segmentPaths, path.join(record.jobDir, 'concat.txt'), outMp4);
+  const selectedIdx = Math.min(2, Math.max(0, Number(record.project.selectedThumbnailIndex) || 0));
+  const selectedThumbPath = path.join(record.jobDir, `thumb_${selectedIdx}.jpg`);
+  await concatSegments(
+    record.segmentPaths,
+    path.join(record.jobDir, 'concat.txt'),
+    outMp4,
+    fs.existsSync(selectedThumbPath) ? selectedThumbPath : undefined
+  );
 
   record.state.qualityReport = await runQualityControlChecks({
     mp4Path: outMp4,
@@ -815,6 +888,74 @@ export async function regenerateSingleSceneInJob(
   record.state.currentStepLabel = `Scene ${sceneIndex + 1} regenerated and re-stitched cleanly.`;
   record.state.updatedAt = new Date().toISOString();
 
+  return record.state;
+}
+
+export async function updateJobCoverThumbnail(
+  jobId: string,
+  thumbnailIndex: number
+): Promise<RenderJobState> {
+  const safeId = sanitizeJobId(jobId);
+  const record = jobs.get(safeId);
+  if (!record) {
+    throw new Error('Render job not found on this server session.');
+  }
+  const safeIdx = Math.min(2, Math.max(0, Math.round(Number(thumbnailIndex) || 0)));
+  record.project.selectedThumbnailIndex = safeIdx;
+
+  const selectedThumbPath = path.join(record.jobDir, `thumb_${safeIdx}.jpg`);
+  const outMp4 = path.join(record.jobDir, 'final.mp4');
+  if (!fs.existsSync(selectedThumbPath) || !fs.existsSync(outMp4)) {
+    record.state.updatedAt = new Date().toISOString();
+    return record.state;
+  }
+
+  if (record.project.introEnabled && record.segmentPaths.length > 0) {
+    const { width, height } = getDimensions(record.project.aspectRatio, record.project.resolution);
+    const fps = Math.min(60, Math.max(24, record.project.fps || 24));
+    const logoPath = resolvePublicAssetPath(NATTON_BRAND_LOGO_URL);
+    const introPath = path.join(record.jobDir, '00_intro.mp4');
+    await renderIntroSegment({
+      outPath: introPath,
+      jobDir: record.jobDir,
+      width,
+      height,
+      fps,
+      projectTitle: record.project.name,
+      language: record.project.language,
+      voiceStyle: record.project.voiceStyle,
+      ageGroup: record.project.ageGroup,
+      logoPath,
+      posterThumbPath: selectedThumbPath,
+    });
+    await concatSegments(
+      record.segmentPaths,
+      path.join(record.jobDir, 'concat.txt'),
+      outMp4,
+      selectedThumbPath
+    );
+  } else {
+    const tempOut = `${outMp4}.cover.mp4`;
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-i', outMp4,
+      '-i', selectedThumbPath,
+      '-map', '0:v:0',
+      '-map', '0:a:0',
+      '-map', '1:v:0',
+      '-c:v:0', 'copy',
+      '-c:a:0', 'copy',
+      '-c:v:1', 'copy',
+      '-disposition:v:1', 'attached_pic',
+      '-movflags', '+faststart',
+      tempOut,
+    ]);
+    fs.renameSync(tempOut, outMp4);
+  }
+
+  record.state.fileSizeBytes = fs.statSync(outMp4).size;
+  record.state.updatedAt = new Date().toISOString();
+  record.state.currentStepLabel = `Share thumbnail Option ${safeIdx + 1} embedded into MP4.`;
   return record.state;
 }
 

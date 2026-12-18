@@ -984,6 +984,43 @@ export default function App() {
         void updateProjectMetadataInFirestore(updatedProj.id, patch).catch(() => {});
       }
     }
+
+    if (
+      patch.selectedThumbnailIndex !== undefined &&
+      activeProject.renderJobId
+    ) {
+      const thumbIdx = patch.selectedThumbnailIndex;
+      if (!activeProject.renderJobId.startsWith('browser_job_')) {
+        void fetch(`/api/jobs/${activeProject.renderJobId}/thumbnail`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ thumbnailIndex: thumbIdx }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then(async (updatedJob: RenderJobState | null) => {
+            if (!updatedJob) return;
+            setJobs((prev) =>
+              prev.map((j) => (j.jobId === updatedJob.jobId ? updatedJob : j))
+            );
+            if (updatedJob.mp4Url) {
+              const mp4Res = await fetch(updatedJob.mp4Url).catch(() => null);
+              if (mp4Res?.ok) {
+                const blob = await mp4Res.blob();
+                if (blob.size > 0) {
+                  await savePermanentVideoBlob(updatedProj.id, blob, updatedJob);
+                }
+              }
+            }
+          })
+          .catch(() => {});
+      } else {
+        const char = characters.find((c) => c.id === updatedProj.characterId) || characters[0];
+        const secChar = updatedProj.twoWayDialogueEnabled
+          ? characters.find((c) => c.id === updatedProj.secondaryCharacterId)
+          : undefined;
+        void enqueueProjectRender(updatedProj, char, secChar);
+      }
+    }
   };
 
   const handleUpdateScene = (sceneIdx: number, patch: Partial<SceneItem>) => {

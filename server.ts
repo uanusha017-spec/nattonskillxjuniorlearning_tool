@@ -22,6 +22,7 @@ import {
   listRenderJobs,
   regenerateSingleSceneInJob,
   startRenderJob,
+  updateJobCoverThumbnail,
 } from './server/videoPipeline.ts';
 
 const PORT = 3000;
@@ -289,6 +290,18 @@ app.post('/api/jobs/:jobId/scenes/:sceneIndex/regenerate', async (req, res) => {
     res.json(state);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Scene regeneration failed.' });
+  }
+});
+
+app.post('/api/jobs/:jobId/thumbnail', async (req, res) => {
+  try {
+    const thumbnailIndex = Number(req.body?.thumbnailIndex ?? 0);
+    const state = await updateJobCoverThumbnail(req.params.jobId, thumbnailIndex);
+    res.json(state);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to update MP4 cover thumbnail.',
+    });
   }
 });
 
