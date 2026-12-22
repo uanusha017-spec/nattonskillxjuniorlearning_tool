@@ -1664,7 +1664,7 @@ export default function App() {
     const coChar = characters.find((c) => c.id === matched.secondaryId) || characters[1];
     const autoSections =
       activeDoc?.sections || parseOutlineTextToSections(manualOutlineText, cleanTopic);
-    const autoDur = Math.max(60, Math.min(240, subs.length * 16 + 32));
+    const autoDur = Math.max(85, Math.min(300, subs.length * 24 + 45));
     await buildAndRenderProject({
       pName: cleanTopic,
       pTopic: cleanTopic,
@@ -2500,7 +2500,7 @@ export default function App() {
 
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-[#071B4D] mb-1">
-                        Sub-Topics of This Chapter (Comma or New-Line Separated — Explained Step-by-Step + 1–2 Intro Checks, 2–3 In-Between Quizzes &amp; 20–40 Home Assignment Q&amp;A)
+                        Sub-Topics of This Chapter (Comma or New-Line Separated — Each Gets Clear Definition, Deep Explanation &amp; Multiple Examples in Video + 20–40 Home Assignment Q&amp;A)
                       </label>
                       <textarea
                         rows={2}
@@ -2828,7 +2828,7 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <p className="text-xs text-slate-500">
-                        Includes Teacher–Student communication, in-between Quiz/Blanks answer reveals, ending Summary, and Admin Homework Word/PDF export.
+                        Includes Teacher–Student communication with clear Definitions, Step-by-Step Explanations, Multiple Examples, Key Terms &amp; Fun Facts, Summary, and Admin Homework Word/PDF export.
                       </p>
                       <button
                         type="submit"
@@ -2862,7 +2862,7 @@ export default function App() {
                         : 'Enter Chapter Topic — Studio Builds Full Classroom Lesson'}
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Automatically matches Teacher &amp; Student mascots, explains every sub-topic on the chalkboard, adds in-between Quiz/Fill-Blank reveals, summarizes the video, and saves mixed Homework + Answers in Admin Panel.
+                      Automatically matches Teacher &amp; Student mascots, teaches full Definitions, How It Works, Multiple Worked Examples, Key Terms, Fun Facts &amp; Applications inside the video, and saves 20–40 Homework Quiz/Blanks + Answers in Admin Panel.
                     </p>
                     <input
                       required={!parsedDoc}

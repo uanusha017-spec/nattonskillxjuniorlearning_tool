@@ -200,24 +200,36 @@ export interface ResearchedCheckItem {
 export interface ResearchedSubTopicLesson {
   subTopic: string;
   keyword: string;
+  definitionEn?: string;
+  definitionKn?: string;
   teacherExplanationEn: string;
   teacherExplanationKn: string;
+  howItWorksEn?: string;
+  howItWorksKn?: string;
   studentResponseEn: string;
   studentResponseKn: string;
   realWorldExampleEn: string;
   realWorldExampleKn: string;
-  inVideoCheck: ResearchedCheckItem;
+  secondExampleEn?: string;
+  secondExampleKn?: string;
+  inVideoCheck?: ResearchedCheckItem;
 }
 
 export interface GroundedResearchPayload {
   mainTopic: string;
   subTopics: string[];
+  topicDefinitionEn?: string;
+  topicDefinitionKn?: string;
   overviewExplanationEn: string;
   overviewExplanationKn: string;
   overviewStudentReactionEn: string;
   overviewStudentReactionKn: string;
-  introWarmupChecks: ResearchedCheckItem[];
+  introWarmupChecks?: ResearchedCheckItem[];
   subTopicLessons: ResearchedSubTopicLesson[];
+  applicationsEn?: string;
+  applicationsKn?: string;
+  memoryTipEn?: string;
+  memoryTipKn?: string;
   lessonSummary: string;
   vocabulary: StudyVocabularyItem[];
   funFact: string;

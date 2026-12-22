@@ -106,7 +106,7 @@ export const TimelineEditorView: React.FC<Props> = ({
             Scene Timeline & Studio Editor
           </h2>
           <p className="text-sm text-slate-600">
-            Teacher &amp; Student classroom scenes with in-between quizzes, summary, and stored next-day homework.
+            Teacher &amp; Student classroom scenes with clear definitions, worked examples, key terms, summary, and stored next-day homework.
           </p>
           {(project.previousTopic || (project.subTopics && project.subTopics.length > 0)) && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">

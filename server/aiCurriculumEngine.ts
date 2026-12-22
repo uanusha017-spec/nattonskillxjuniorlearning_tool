@@ -136,9 +136,10 @@ export async function researchTopicAndBuildScript(params: {
       ? `Additional teacher notes/document context:\n${params.sourceText.trim().slice(0, 3500)}`
       : '',
     `Produce clear, factual study notes covering:`,
-    `1) Clear introduction & definition of "${mainTopic}" and why each sub-topic matters.`,
-    `2) Detailed explanation, working mechanism, key terms, and real-world example for EACH sub-topic (${subTopics.join(', ')}).`,
-    `3) 25–30 distinct educational facts that can support varied practice questions.`,
+    `1) Formal, student-friendly DEFINITION of "${mainTopic}" plus why it matters in everyday life.`,
+    `2) Clear DEFINITION, step-by-step working mechanism, and at least TWO real-world examples for EACH sub-topic (${subTopics.join(', ')}).`,
+    `3) Real-world applications, interesting fun facts, memory tricks, and key vocabulary terms.`,
+    `4) 26–32 distinct educational facts that can support Home Assignment practice questions after the lesson.`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -147,7 +148,7 @@ export async function researchTopicAndBuildScript(params: {
     model: 'gemini-helium',
     input: researchPrompt,
     system_instruction:
-      'You are an expert curriculum researcher. Use Google Search grounding to retrieve accurate, verifiable educational explanations tailored to students.',
+      'You are an expert curriculum researcher. Use Google Search grounding to retrieve accurate, verifiable definitions, step-by-step explanations, and multiple concrete examples tailored to students.',
     tools: searchTools,
     generation_config: { thinking_level: 'low' },
     store: false,
@@ -161,14 +162,23 @@ export async function researchTopicAndBuildScript(params: {
     researchInteraction as unknown as { steps?: Array<Record<string, unknown>> }
   );
 
-  // Step 2: Convert Researched Facts into Structured Teacher-Student Script + Distinct In-Video Checks + 24-30 Home Assignment Q&As
+  // Step 2: Convert Researched Facts into Rich Definition + Deep Explanation + Multiple Examples Script + Separate Home Assignment Q&As
   const structuredSchema = {
     type: 'object',
     properties: {
+      topicDefinitionEn: {
+        type: 'string',
+        description:
+          'Crisp, clear textbook-style Definition of the Main Topic in 1-2 age-appropriate sentences.',
+      },
+      topicDefinitionKn: {
+        type: 'string',
+        description: 'Natural Kannada definition of the Main Topic.',
+      },
       overviewExplanationEn: {
         type: 'string',
         description:
-          '2-3 clear sentences explaining what the Main Topic is and summarizing what the Sub-Topics cover for the start of the video.',
+          '2-3 warm explanatory sentences elaborating on the Main Topic meaning, why it matters, and introducing the Sub-Topics (no quiz questions).',
       },
       overviewExplanationKn: {
         type: 'string',
@@ -176,78 +186,84 @@ export async function researchTopicAndBuildScript(params: {
       },
       overviewStudentReactionEn: {
         type: 'string',
-        description: '1-2 curious student sentences responding to the overview.',
+        description: '1-2 curious student sentences asking how the topic appears in daily life.',
       },
       overviewStudentReactionKn: {
         type: 'string',
         description: 'Natural Kannada translation of the student reaction.',
       },
-      introWarmupChecks: {
-        type: 'array',
-        description:
-          'Exactly 2 quick warm-up check questions (1 quiz + 1 fill_blank) based directly on the opening explanation.',
-        items: {
-          type: 'object',
-          properties: {
-            type: { type: 'string', description: 'mcq or fill_blank' },
-            question: { type: 'string' },
-            options: { type: 'array', items: { type: 'string' } },
-            answer: { type: 'string' },
-            explanation: { type: 'string' },
-          },
-          required: ['type', 'question', 'options', 'answer', 'explanation'],
-        },
-      },
       subTopicLessons: {
         type: 'array',
-        description: 'One complete detailed lesson module for EVERY requested sub-topic.',
+        description: 'One rich, multi-part teaching module for EVERY requested sub-topic.',
         items: {
           type: 'object',
           properties: {
             subTopic: { type: 'string' },
             keyword: { type: 'string', description: '1-2 uppercase keyword words for chalkboard' },
+            definitionEn: {
+              type: 'string',
+              description: 'Clear 1-2 sentence formal Definition of this specific sub-topic.',
+            },
+            definitionKn: { type: 'string' },
             teacherExplanationEn: {
               type: 'string',
               description:
-                'Detailed, factual 2-3 sentence teacher explanation specifically explaining this sub-topic with real concepts and mechanisms.',
+                'Detailed, factual 2-3 sentence step-by-step explanation showing how this sub-topic works and why it happens.',
             },
             teacherExplanationKn: { type: 'string' },
+            howItWorksEn: {
+              type: 'string',
+              description: 'Concise Teacher follow-up clarifying cause-and-effect or key rule.',
+            },
+            howItWorksKn: { type: 'string' },
             studentResponseEn: {
               type: 'string',
-              description: 'Insightful 1-2 sentence student question or aha moment about this sub-topic.',
+              description: 'Insightful 1-2 sentence student follow-up question or aha reaction about this sub-topic (not a quiz).',
             },
             studentResponseKn: { type: 'string' },
             realWorldExampleEn: {
               type: 'string',
-              description: 'Concrete everyday example showing this sub-topic in action.',
+              description: 'First vivid, concrete everyday example showing this sub-topic in action.',
             },
             realWorldExampleKn: { type: 'string' },
-            inVideoQuestionType: { type: 'string', description: 'mcq or fill_blank' },
-            inVideoQuestion: { type: 'string' },
-            inVideoOptions: { type: 'array', items: { type: 'string' } },
-            inVideoAnswer: { type: 'string' },
-            inVideoExplanation: { type: 'string' },
+            secondExampleEn: {
+              type: 'string',
+              description: 'Second distinct, relatable school/home/nature example demonstrating the same sub-topic.',
+            },
+            secondExampleKn: { type: 'string' },
           },
           required: [
             'subTopic',
             'keyword',
+            'definitionEn',
+            'definitionKn',
             'teacherExplanationEn',
             'teacherExplanationKn',
+            'howItWorksEn',
+            'howItWorksKn',
             'studentResponseEn',
             'studentResponseKn',
             'realWorldExampleEn',
             'realWorldExampleKn',
-            'inVideoQuestionType',
-            'inVideoQuestion',
-            'inVideoOptions',
-            'inVideoAnswer',
-            'inVideoExplanation',
+            'secondExampleEn',
+            'secondExampleKn',
           ],
         },
       },
+      applicationsEn: {
+        type: 'string',
+        description:
+          '2-3 rich sentences showing real-life applications, careers, science/tech uses, and extra fascinating insights of the topic.',
+      },
+      applicationsKn: { type: 'string' },
+      memoryTipEn: {
+        type: 'string',
+        description: 'Easy memory trick or key takeaway summarizing how to remember the core concepts.',
+      },
+      memoryTipKn: { type: 'string' },
       lessonSummary: {
         type: 'string',
-        description: 'Complete 2-3 sentence summary synthesizing the whole chapter.',
+        description: 'Complete 2-3 sentence summary synthesizing definitions, mechanisms, and examples from the whole chapter.',
       },
       vocabulary: {
         type: 'array',
@@ -265,7 +281,7 @@ export async function researchTopicAndBuildScript(params: {
       homeAssignmentItems: {
         type: 'array',
         description:
-          '26 COMPLETELY DIFFERENT questions and answers for the end Home Assignment stored in the Admin Panel (10 mcq, 10 fill_blank, 6 short_qa). MUST NOT repeat any question used in introWarmupChecks or subTopicLessons in-video questions!',
+          '26 distinct questions and answers saved for AFTER the video in the Admin Panel Home Assignment (10 mcq, 10 fill_blank, 6 short_qa).',
         items: {
           type: 'object',
           properties: {
@@ -282,7 +298,7 @@ export async function researchTopicAndBuildScript(params: {
       studyPracticeItems: {
         type: 'array',
         description:
-          '6 additional distinct practice questions (2 mcq, 2 fill_blank, 2 short_qa) for the Study Companion PPTX/PDF, distinct from the video questions.',
+          '6 additional distinct practice questions (2 mcq, 2 fill_blank, 2 short_qa) for the Study Companion PPTX/PDF.',
         items: {
           type: 'object',
           properties: {
@@ -298,12 +314,17 @@ export async function researchTopicAndBuildScript(params: {
       },
     },
     required: [
+      'topicDefinitionEn',
+      'topicDefinitionKn',
       'overviewExplanationEn',
       'overviewExplanationKn',
       'overviewStudentReactionEn',
       'overviewStudentReactionKn',
-      'introWarmupChecks',
       'subTopicLessons',
+      'applicationsEn',
+      'applicationsKn',
+      'memoryTipEn',
+      'memoryTipKn',
       'lessonSummary',
       'vocabulary',
       'funFact',
@@ -314,16 +335,16 @@ export async function researchTopicAndBuildScript(params: {
   };
 
   const scriptPrompt = [
-    `Convert these Google-researched curriculum notes into an engaging Teacher (${params.teacherName}) + Student (${params.studentName}) online class script and assessment bank.`,
+    `Convert these Google-researched curriculum notes into an inspiring BYJU'S-style Teacher (${params.teacherName}) + Student (${params.studentName}) classroom lesson script and separate post-video Home Assignment.`,
     `Main Topic: "${mainTopic}"`,
-    `Sub-Topics (MUST cover ALL of these explicitly): ${subTopics.join(' | ')}`,
+    `Sub-Topics (MUST cover ALL of these with Definition + Step-by-Step Explanation + 2 Examples each): ${subTopics.join(' | ')}`,
     `Age Group: ${params.ageGroup} | Language: ${params.language}`,
     `\nSTRICT PEDAGOGICAL RULES:`,
-    `1. Opening Explanation ("overviewExplanationEn"): Directly explain WHAT "${mainTopic}" is and introduce all Sub-Topics with clear educational content—NOT a generic filler question.`,
-    `2. Intro Warm-Up ("introWarmupChecks"): Provide 2 short checks (1 MCQ + 1 Fill in the Blank using "_____") testing the opening explanation.`,
-    `3. Sub-Topic Lessons ("subTopicLessons"): Provide 1 dedicated entry per sub-topic with real factual explanations grounded in the research notes, plus a teacher-student dialogue and an in-between MCQ or Fill-in-the-Blank checkpoint.`,
-    `4. Home Assignment ("homeAssignmentItems"): Generate AT LEAST 26 distinct questions (10 "mcq" with 4 options, 10 "fill_blank" containing "_____", and 6 "short_qa").`,
-    `   CRITICAL: Every question in "homeAssignmentItems" and "studyPracticeItems" MUST BE DIFFERENT from the questions asked in "introWarmupChecks" and "subTopicLessons" inside the video!`,
+    `1. NO DIRECT QUIZ QUESTIONS IN THE VIDEO SCRIPT: Do NOT put MCQ quizzes or fill-in-the-blank tests inside topic explanations, overview, or subTopicLessons! The video must focus 100% on rich teaching: Clear Definition, Detailed Step-by-Step Explanation, Visual Mental Model, TWO Everyday Examples per sub-topic, Key Terms, Memory Tricks, Real-World Applications, and Fun Facts.`,
+    `2. Main Topic Definition ("topicDefinitionEn" & "overviewExplanationEn"): Start with a crystal-clear Definition of "${mainTopic}", explain why it matters, and preview every sub-topic clearly.`,
+    `3. Sub-Topic Lessons ("subTopicLessons"): For EACH sub-topic, provide a clear Definition ("definitionEn"), detailed working explanation ("teacherExplanationEn"), clarifying follow-up ("howItWorksEn"), curious student connection ("studentResponseEn"), and TWO distinct concrete examples ("realWorldExampleEn" and "secondExampleEn").`,
+    `4. Extra Video Content ("applicationsEn", "memoryTipEn", "vocabulary", "funFact"): Provide rich applications, memory tricks, and surprising facts so the video goes far beyond surface notes.`,
+    `5. Post-Video Home Assignment ("homeAssignmentItems"): Put ALL 26+ assessment questions here (10 "mcq" with 4 options, 10 "fill_blank" containing "_____", and 6 "short_qa") to be saved in the Admin Panel.`,
     `\nRESEARCH NOTES FROM GOOGLE / WEB SOURCES:\n${researchNotes.slice(0, 12000)}`,
   ].join('\n');
 
@@ -331,7 +352,7 @@ export async function researchTopicAndBuildScript(params: {
     model: 'gemini-helium',
     input: scriptPrompt,
     system_instruction:
-      'You are an interactive K-12 curriculum author. Output valid JSON strictly matching the schema. Keep explanations vivid, accurate, age-appropriate, and completely free of generic placeholder sentences.',
+      'You are an interactive K-12 curriculum author. Output valid JSON strictly matching the schema. Emphasize clear definitions, step-by-step explanations, and multiple concrete examples inside the video lesson, keeping all quiz items in homeAssignmentItems and studyPracticeItems.',
     generation_config: { thinking_level: 'low' },
     response_format: {
       type: 'text',
@@ -347,32 +368,32 @@ export async function researchTopicAndBuildScript(params: {
   }
 
   const parsed = JSON.parse(rawJson) as {
+    topicDefinitionEn: string;
+    topicDefinitionKn: string;
     overviewExplanationEn: string;
     overviewExplanationKn: string;
     overviewStudentReactionEn: string;
     overviewStudentReactionKn: string;
-    introWarmupChecks: Array<{
-      type: string;
-      question: string;
-      options: string[];
-      answer: string;
-      explanation: string;
-    }>;
     subTopicLessons: Array<{
       subTopic: string;
       keyword: string;
+      definitionEn: string;
+      definitionKn: string;
       teacherExplanationEn: string;
       teacherExplanationKn: string;
+      howItWorksEn: string;
+      howItWorksKn: string;
       studentResponseEn: string;
       studentResponseKn: string;
       realWorldExampleEn: string;
       realWorldExampleKn: string;
-      inVideoQuestionType: string;
-      inVideoQuestion: string;
-      inVideoOptions: string[];
-      inVideoAnswer: string;
-      inVideoExplanation: string;
+      secondExampleEn: string;
+      secondExampleKn: string;
     }>;
+    applicationsEn: string;
+    applicationsKn: string;
+    memoryTipEn: string;
+    memoryTipKn: string;
     lessonSummary: string;
     vocabulary: Array<{ term: string; meaning: string }>;
     funFact: string;
@@ -395,56 +416,24 @@ export async function researchTopicAndBuildScript(params: {
     }>;
   };
 
-  // Deduplicate: collect normalized in-video questions so Homework NEVER repeats video questions
   const inVideoKeys = new Set<string>();
-  const cleanIntroChecks = (parsed.introWarmupChecks || []).slice(0, 2).map((item, idx) => {
-    inVideoKeys.add(normQuestionKey(item.question));
-    const qType: 'mcq' | 'fill_blank' = item.type === 'fill_blank' || item.question.includes('_____')
-      ? 'fill_blank'
-      : idx === 1
-        ? 'fill_blank'
-        : 'mcq';
-    return {
-      type: qType,
-      question: item.question.trim(),
-      options:
-        qType === 'mcq'
-          ? (item.options && item.options.length >= 3 ? item.options.slice(0, 4) : [item.answer, 'Option B', 'Option C', 'Option D'])
-          : undefined,
-      answer: item.answer.trim(),
-      explanation: item.explanation.trim(),
-    };
-  });
 
-  const cleanSubTopics: ResearchedSubTopicLesson[] = (parsed.subTopicLessons || []).map((mod, idx) => {
-    inVideoKeys.add(normQuestionKey(mod.inVideoQuestion));
-    const qType: 'mcq' | 'fill_blank' =
-      mod.inVideoQuestionType === 'fill_blank' || mod.inVideoQuestion.includes('_____')
-        ? 'fill_blank'
-        : 'mcq';
-    return {
-      subTopic: (mod.subTopic || subTopics[idx] || `Concept ${idx + 1}`).trim(),
-      keyword: (mod.keyword || 'CONCEPT').toUpperCase().slice(0, 14),
-      teacherExplanationEn: mod.teacherExplanationEn.trim(),
-      teacherExplanationKn: mod.teacherExplanationKn.trim(),
-      studentResponseEn: mod.studentResponseEn.trim(),
-      studentResponseKn: mod.studentResponseKn.trim(),
-      realWorldExampleEn: mod.realWorldExampleEn.trim(),
-      realWorldExampleKn: mod.realWorldExampleKn.trim(),
-      inVideoCheck: {
-        type: qType,
-        question: mod.inVideoQuestion.trim(),
-        options:
-          qType === 'mcq'
-            ? (mod.inVideoOptions && mod.inVideoOptions.length >= 3
-                ? mod.inVideoOptions.slice(0, 4)
-                : [mod.inVideoAnswer, 'Not applicable', 'Unrelated factor', 'None of these'])
-            : undefined,
-        answer: mod.inVideoAnswer.trim(),
-        explanation: mod.inVideoExplanation.trim(),
-      },
-    };
-  });
+  const cleanSubTopics: ResearchedSubTopicLesson[] = (parsed.subTopicLessons || []).map((mod, idx) => ({
+    subTopic: (mod.subTopic || subTopics[idx] || `Concept ${idx + 1}`).trim(),
+    keyword: (mod.keyword || 'CONCEPT').toUpperCase().slice(0, 14),
+    definitionEn: (mod.definitionEn || '').trim(),
+    definitionKn: (mod.definitionKn || '').trim(),
+    teacherExplanationEn: mod.teacherExplanationEn.trim(),
+    teacherExplanationKn: mod.teacherExplanationKn.trim(),
+    howItWorksEn: (mod.howItWorksEn || '').trim(),
+    howItWorksKn: (mod.howItWorksKn || '').trim(),
+    studentResponseEn: mod.studentResponseEn.trim(),
+    studentResponseKn: mod.studentResponseKn.trim(),
+    realWorldExampleEn: mod.realWorldExampleEn.trim(),
+    realWorldExampleKn: mod.realWorldExampleKn.trim(),
+    secondExampleEn: (mod.secondExampleEn || '').trim(),
+    secondExampleKn: (mod.secondExampleKn || '').trim(),
+  }));
 
   const seenHwKeys = new Set<string>(inVideoKeys);
   const normalizeItem = (
@@ -529,12 +518,17 @@ export async function researchTopicAndBuildScript(params: {
   return {
     mainTopic,
     subTopics: cleanSubTopics.map((s) => s.subTopic),
+    topicDefinitionEn: (parsed.topicDefinitionEn || '').trim(),
+    topicDefinitionKn: (parsed.topicDefinitionKn || '').trim(),
     overviewExplanationEn: parsed.overviewExplanationEn.trim(),
     overviewExplanationKn: parsed.overviewExplanationKn.trim(),
     overviewStudentReactionEn: parsed.overviewStudentReactionEn.trim(),
     overviewStudentReactionKn: parsed.overviewStudentReactionKn.trim(),
-    introWarmupChecks: cleanIntroChecks,
     subTopicLessons: cleanSubTopics,
+    applicationsEn: (parsed.applicationsEn || '').trim(),
+    applicationsKn: (parsed.applicationsKn || '').trim(),
+    memoryTipEn: (parsed.memoryTipEn || '').trim(),
+    memoryTipKn: (parsed.memoryTipKn || '').trim(),
     lessonSummary: parsed.lessonSummary.trim(),
     vocabulary: (parsed.vocabulary || []).slice(0, 6),
     funFact: (parsed.funFact || '').trim(),

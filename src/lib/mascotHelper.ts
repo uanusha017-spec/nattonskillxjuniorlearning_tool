@@ -331,29 +331,29 @@ export function deriveChalkboardSlide(
       };
     }
 
-    if (kw.includes('TOPIC INTRO')) {
+    if (kw.includes('DEFINITION') || kw.includes('TOPIC INTRO')) {
       return {
-        headerTag: 'TOPIC & SUB-TOPICS OVERVIEW',
+        headerTag: 'DEFINITION & LESSON ROADMAP',
         boardTitle: compactPhrase(scene.title || projectTopic, 40),
         diagramMode: 'flow',
         nodes: [
           {
-            badge: '1',
-            heading: 'What It Is',
-            detail: compactPhrase(sentences[0] || `Clear meaning of ${projectTopic}`, 46),
+            badge: 'DEF',
+            heading: 'Definition',
+            detail: compactPhrase(sentences[0] || `Clear meaning of ${projectTopic}`, 52),
           },
           {
-            badge: '2',
-            heading: 'Sub-Topics',
-            detail: compactPhrase(sentences[1] || leadText, 46),
+            badge: 'WHY',
+            heading: 'Big Picture',
+            detail: compactPhrase(sentences[1] || leadText, 52),
           },
           {
-            badge: '3',
-            heading: 'Warm-Up Next',
-            detail: compactPhrase(coText || 'Get ready for quick warm-up checks!', 46),
+            badge: 'MAP',
+            heading: 'What We Learn',
+            detail: compactPhrase(coText || 'Definitions, Examples, Key Terms & Fun Facts!', 48),
           },
         ],
-        takeawayLine: `EXPLAIN MAIN TOPIC  ->  SUB-TOPICS  ->  WARM-UP QUIZ`,
+        takeawayLine: `DEFINITION  ->  DEEP EXPLANATION  ->  WORKED EXAMPLES`,
       };
     }
 
@@ -383,23 +383,44 @@ export function deriveChalkboardSlide(
   }
 
   if (scene.sectionType === 'Real-World Example') {
+    if (kw.includes('APPLICATIONS')) {
+      return {
+        headerTag: 'APPLICATIONS, FUN FACT & TRY IT',
+        boardTitle: compactPhrase(scene.title || `Real-Life Uses: ${projectTopic}`, 40),
+        diagramMode: 'story',
+        nodes: [
+          {
+            badge: '1',
+            heading: 'Real-Life Uses',
+            detail: compactPhrase(leadText, 48),
+          },
+          {
+            badge: '2',
+            heading: 'Fun Fact & Activity',
+            detail: compactPhrase(thirdTurn?.textEn || coText || 'Observe this in everyday life!', 48),
+          },
+        ],
+        takeawayLine: `APPLICATIONS  ·  FUN FACTS  ·  HANDS-ON DISCOVERY`,
+      };
+    }
+
     return {
-      headerTag: `EVERYDAY EXAMPLE · ${kw}`,
+      headerTag: `WORKED EXAMPLES · ${kw.replace(/^EXAMPLE\s*·\s*/i, '') || 'REAL LIFE'}`,
       boardTitle: compactPhrase(scene.title, 40),
       diagramMode: 'story',
       nodes: [
         {
-          badge: '1',
-          heading: 'Teacher Demo',
-          detail: compactPhrase(sentences[0] || 'Look at real life around you', 42),
+          badge: 'EX1',
+          heading: 'Example 1',
+          detail: compactPhrase(leadText || 'Everyday home & school example', 50),
         },
         {
-          badge: '2',
-          heading: 'Student Insight',
-          detail: compactPhrase(coText || sentences[1] || 'The same rule powers this!', 42),
+          badge: 'EX2',
+          heading: 'Example 2',
+          detail: compactPhrase(thirdTurn?.textEn || coText || sentences[1] || 'Another real-world observation!', 50),
         },
       ],
-      takeawayLine: `CONCEPT IN REAL LIFE  ·  ${kw}`,
+      takeawayLine: `MULTIPLE WORKED EXAMPLES  ·  CONCEPT IN REAL LIFE`,
     };
   }
 
@@ -450,7 +471,7 @@ export function deriveChalkboardSlide(
       nodes: [
         {
           badge: '1',
-          heading: isHomework ? '20–40 Fresh Q&A' : 'Core Summary',
+          heading: isHomework ? '20–40 Practice Q&A' : 'Core Summary',
           detail: compactPhrase(
             leadText || (isHomework ? 'Brand-new Quiz, Fill Blanks & Q&A' : `You mastered ${projectTopic}!`),
             46
@@ -458,43 +479,70 @@ export function deriveChalkboardSlide(
         },
         {
           badge: '2',
-          heading: isHomework ? 'Admin Word & PDF' : 'All Sub-Topics',
+          heading: isHomework ? 'Admin Word & PDF' : 'All Key Concepts',
           detail: compactPhrase(coText || 'All answers stored in Admin Panel!', 46),
         },
       ],
       takeawayLine: isHomework
-        ? 'HOME ASSIGNMENT · 20-40 NEW QUESTIONS SAVED IN ADMIN'
+        ? 'HOME ASSIGNMENT · 20-40 PRACTICE QUESTIONS SAVED IN ADMIN'
         : `CHAPTER SUMMARY  ·  ${compactPhrase(projectTopic, 22).toUpperCase()}`,
     };
   }
 
-  // Introduction / Main Concept: crisp 3-node BYJU'S concept flow diagram
+  if (kw.includes('KEY TERMS')) {
+    return {
+      headerTag: 'KEY TERMS & MEMORY TRICK',
+      boardTitle: compactPhrase(scene.title || `Key Terms: ${projectTopic}`, 40),
+      diagramMode: 'flow',
+      nodes: [
+        {
+          badge: 'ABC',
+          heading: 'Key Terms',
+          detail: compactPhrase(leadText.replace(/^Before wrapping up,\s*/i, ''), 46),
+        },
+        {
+          badge: 'ASK',
+          heading: 'Recall Focus',
+          detail: compactPhrase(coText || 'Connect definitions clearly together', 42),
+        },
+        {
+          badge: 'TIP',
+          heading: 'Memory Trick',
+          detail: compactPhrase(thirdTurn?.textEn || 'Definition -> How It Works -> Examples!', 46),
+        },
+      ],
+      takeawayLine: `KEY DEFINITIONS  ->  VOCABULARY  ->  MEMORY TRICK`,
+    };
+  }
+
+  // Introduction / Main Concept: Definition + Deep Explanation + How It Works
+  const cleanKw = kw.replace(/^DEF\s*·\s*/i, '').trim() || 'CONCEPT';
   const rawParts = leadText
     .split(/[,.;!?]+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 6);
 
   return {
-    headerTag: `TEACHER · STUDENT LESSON · ${kw}`,
+    headerTag: `DEFINITION & EXPLANATION · ${cleanKw}`,
     boardTitle: compactPhrase(scene.title, 40),
     diagramMode: 'flow',
     nodes: [
       {
-        badge: '01',
-        heading: 'Core Idea',
-        detail: compactPhrase(rawParts[0] || scene.title, 34),
+        badge: 'DEF',
+        heading: 'Definition',
+        detail: compactPhrase(sentences[0] || rawParts[0] || scene.title, 46),
       },
       {
         badge: '02',
-        heading: 'How It Works',
-        detail: compactPhrase(rawParts[1] || coText || 'Connect simple building steps', 34),
+        heading: 'Explanation',
+        detail: compactPhrase(sentences[1] || rawParts[1] || coText || 'Step-by-step concept rule', 46),
       },
       {
         badge: '03',
-        heading: 'Student Q&A',
-        detail: compactPhrase(coText || rawParts[2] || `Clear mastery of ${kw}`, 34),
+        heading: 'How It Works',
+        detail: compactPhrase(thirdTurn?.textEn || coText || `Clear mastery of ${cleanKw}`, 46),
       },
     ],
-    takeawayLine: `${kw}  =  EXPLAIN  ->  DISCUSS  ->  MASTER`,
+    takeawayLine: `${cleanKw}  =  DEFINITION  ->  HOW IT WORKS  ->  EXAMPLES`,
   };
 }

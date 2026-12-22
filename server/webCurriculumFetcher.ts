@@ -277,37 +277,20 @@ export async function fetchWebGroundedResearch(params: {
     if (vocabMap.size >= 8) break;
   }
 
-  const overviewSentence1 =
+  const topicDefinitionEn =
     mainSentences[0] ||
-    `${mainTopic} is an important concept connecting core principles across ${subTopics.join(', ')}.`;
+    `${mainTopic} is a foundational concept that explains how ${subTopics.join(', ')} work together in nature, science, and daily life.`;
+  const topicDefinitionKn = `"${mainTopic}" ಎಂದರೆ ${subTopics.slice(0, 3).join(', ')} ಹೇಗೆ ಒಟ್ಟಾಗಿ ಕೆಲಸ ಮಾಡುತ್ತವೆ ಎಂಬುದನ್ನು ವಿವರಿಸುವ ಮುಖ್ಯ ಪರಿಕಲ್ಪನೆ.`;
   const overviewSentence2 =
     mainSentences[1] ||
-    `Today we explore ${subTopics.join(', ')} step by step so every concept is easy to visualize and remember.`;
+    `Today we explore ${subTopics.join(', ')} with clear definitions, step-by-step mechanisms, everyday examples, and real-world applications.`;
 
-  const overviewExplanationEn = `${overviewSentence1} ${overviewSentence2}`.trim();
-  const overviewExplanationKn = `"${mainTopic}" ಪಾಠದ ಮುಖ್ಯ ಪರಿಚಯ: ${overviewSentence1}`;
-  const overviewStudentReactionEn = `Aha ${params.teacherName} Teacher! So "${mainTopic}" ties together ${subTopics.slice(0, 3).join(', ')}. Let us try a quick warm-up check!`;
-  const overviewStudentReactionKn = `ಓಹ್ ${params.teacherName} ಟೀಚರ್! "${mainTopic}" ಮತ್ತು ಅದರ ಉಪವಿಷಯಗಳು ಈಗ ಸ್ಪಷ್ಟವಾಗುತ್ತಿವೆ!`;
+  const overviewExplanationEn = `${topicDefinitionEn} ${overviewSentence2}`.trim();
+  const overviewExplanationKn = `"${mainTopic}" ಪಾಠದ ಪರಿಚಯ: ${topicDefinitionEn}`;
+  const overviewStudentReactionEn = `Aha ${params.teacherName} Teacher! Knowing the clear meaning of "${mainTopic}" helps a lot—let us dive into definitions and real examples for ${subTopics.slice(0, 3).join(', ')}!`;
+  const overviewStudentReactionKn = `ಓಹ್ ${params.teacherName} ಟೀಚರ್! "${mainTopic}" ಮತ್ತು ಅದರ ಉಪವಿಷಯಗಳ ವ್ಯಾಖ್ಯಾನ ಹಾಗೂ ಉದಾಹರಣೆಗಳನ್ನು ನೋಡಲು ನಾನು ಉತ್ಸುಕನಾಗಿದ್ದೇನೆ!`;
 
   const inVideoKeys = new Set<string>();
-
-  const introMcq = makeMcqFromSentence(
-    overviewSentence1,
-    mainTopic,
-    vocabTerms,
-    mainTopic
-  );
-  const introBlankRaw = makeBlankFromSentence(overviewSentence2, subTopics[0] || mainTopic);
-  const introWarmupChecks: ResearchedCheckItem[] = [
-    introMcq,
-    {
-      type: 'fill_blank',
-      question: introBlankRaw.prompt,
-      answer: introBlankRaw.answer,
-      explanation: overviewSentence2,
-    },
-  ];
-  introWarmupChecks.forEach((c) => inVideoKeys.add(normKey(c.question)));
 
   const subFactBuckets: string[][] = subTopics.map((sub, idx) => {
     const wikiSentences = splitCleanSentences(subWikis[idx]?.extract || '', 24);
@@ -320,45 +303,44 @@ export async function fetchWebGroundedResearch(params: {
     const combined = [...wikiSentences, ...matchingMain];
     if (combined.length === 0) {
       const sliceStart = Math.min(mainSentences.length - 1, 2 + idx * 3);
-      return mainSentences.slice(Math.max(0, sliceStart), Math.max(0, sliceStart) + 4);
+      return mainSentences.slice(Math.max(0, sliceStart), Math.max(0, sliceStart) + 5);
     }
     return combined;
   });
 
   const subTopicLessons: ResearchedSubTopicLesson[] = subTopics.map((sub, idx) => {
     const bucket = subFactBuckets[idx];
-    const s1 =
+    const defSent =
       bucket[0] ||
-      `${sub} plays a distinct, essential role inside ${mainTopic} by transforming inputs into clear stages.`;
-    const s2 =
+      `${sub} refers to the core stage in ${mainTopic} that defines how key inputs transform into clear results.`;
+    const mechSent =
       bucket[1] ||
-      `Observing ${sub} helps students connect scientific facts in ${mainTopic} to real-world situations.`;
-    const checkSentence = bucket[2] || s1;
-    const isBlank = idx % 2 === 1;
-    const blankPair = makeBlankFromSentence(checkSentence, sub);
-    const check: ResearchedCheckItem = isBlank
-      ? {
-          type: 'fill_blank',
-          question: blankPair.prompt,
-          answer: blankPair.answer,
-          explanation: checkSentence,
-        }
-      : makeMcqFromSentence(checkSentence, sub, vocabTerms, mainTopic);
-
-    inVideoKeys.add(normKey(check.question));
+      `Step by step, ${sub} follows clear rules inside ${mainTopic} so every stage builds smoothly on the previous one.`;
+    const followSent =
+      bucket[2] ||
+      `Remember the key clue of ${sub}: small changes in how it starts directly shape the final outcome in ${mainTopic}.`;
+    const ex1Sent =
+      bucket[3] ||
+      `Example 1: Around home and school, you can observe ${sub} whenever ${defSent}`;
+    const ex2Sent =
+      bucket[4] ||
+      `Example 2: Scientists and students also spot ${sub} in action during everyday projects connecting ${mainTopic} with real measurements.`;
 
     return {
       subTopic: sub,
-      keyword: (pickFactKeyword(s1, []) || sub).toUpperCase().slice(0, 14),
-      teacherExplanationEn: `${s1} ${s2}`.slice(0, 380),
-      teacherExplanationKn: `${sub}: ${s1}`,
-      studentResponseEn: `${params.teacherName} Teacher, seeing how ${sub} works in "${mainTopic}" makes it so clear! Can we check a real example?`,
-      studentResponseKn: `${params.teacherName} ಟೀಚರ್, "${sub}" ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂಬುದು ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು!`,
-      realWorldExampleEn:
-        bucket[3] ||
-        `In everyday life, you can spot ${sub} inside ${mainTopic} whenever we observe how ${s1}`,
-      realWorldExampleKn: `ನಿತ್ಯ ಜೀವನದಲ್ಲಿ ${sub} ಉದಾಹರಣೆ: ${s1}`,
-      inVideoCheck: check,
+      keyword: (pickFactKeyword(defSent, []) || sub).toUpperCase().slice(0, 14),
+      definitionEn: defSent.slice(0, 260),
+      definitionKn: `${sub} ವ್ಯಾಖ್ಯಾನ: ${defSent}`,
+      teacherExplanationEn: `${mechSent} ${followSent}`.slice(0, 380),
+      teacherExplanationKn: `${sub} ವಿವರಣೆ: ${mechSent}`,
+      howItWorksEn: followSent.slice(0, 260),
+      howItWorksKn: followSent,
+      studentResponseEn: `${params.teacherName} Teacher, seeing how ${sub} works step by step makes it so clear! Can you show us real-world examples of ${sub}?`,
+      studentResponseKn: `${params.teacherName} ಟೀಚರ್, "${sub}" ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂಬುದು ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು! ನಿಜ ಜೀವನದ ಉದಾಹರಣೆಗಳನ್ನು ನೋಡೋಣ!`,
+      realWorldExampleEn: ex1Sent.slice(0, 300),
+      realWorldExampleKn: `ಉದಾಹರಣೆ 1 (${sub}): ${ex1Sent}`,
+      secondExampleEn: ex2Sent.slice(0, 300),
+      secondExampleKn: `ಉದಾಹರಣೆ 2 (${sub}): ${ex2Sent}`,
     };
   });
 
@@ -416,7 +398,7 @@ export async function fetchWebGroundedResearch(params: {
     }
   }
 
-  // Distinct Study Companion questions (separate from video checks)
+  // Distinct Study Companion questions
   const studyPracticeItems: HomeworkQuestionItem[] = [];
   subTopics.forEach((sub, idx) => {
     const sent = subFactBuckets[idx]?.[1] || mainSentences[(idx + 4) % Math.max(1, mainSentences.length)] || `${sub} is a vital component of ${mainTopic}.`;
@@ -433,20 +415,31 @@ export async function fetchWebGroundedResearch(params: {
     }
   });
 
+  const funFactText =
+    mainSentences.find((s) => /\d|percent|million|billion|only|first|largest|fastest/i.test(s)) ||
+    `Discovery Fact: Exploring "${mainTopic}" connects ${subTopics.slice(0, 3).join(' and ')} to real-world phenomena around us!`;
+  const applicationsText =
+    mainSentences[mainSentences.length - 1] ||
+    `In science, engineering, and daily life, understanding ${mainTopic} helps people solve real problems using ${subTopics.join(', ')}.`;
+  const memoryTipText = `Memory Tip: Remember ${mainTopic} in 3 steps — Definition (${subTopics[0] || mainTopic}), How It Works, and Real-Life Examples!`;
+
   return {
     mainTopic,
     subTopics,
+    topicDefinitionEn,
+    topicDefinitionKn,
     overviewExplanationEn,
     overviewExplanationKn,
     overviewStudentReactionEn,
     overviewStudentReactionKn,
-    introWarmupChecks,
     subTopicLessons,
-    lessonSummary: `In "${mainTopic}", we learned how ${subTopics.join(', ')} work together step by step. ${mainSentences[2] || overviewSentence1}`,
+    applicationsEn: applicationsText,
+    applicationsKn: `${mainTopic} ನ ಪ್ರಮುಖ ಉಪಯೋಗಗಳು: ${subTopics.join(', ')}.`,
+    memoryTipEn: memoryTipText,
+    memoryTipKn: `ನೆನಪಿಡುವ ಸುಲಭ ಉಪಾಯ: ಮೊದಲು ವ್ಯಾಖ್ಯಾನ, ನಂತರ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ, ಮತ್ತು ನಿಜ ಜೀವನದ ಉದಾಹರಣೆಗಳನ್ನು ನೆನಪಿಡಿ.`,
+    lessonSummary: `In "${mainTopic}", we learned clear definitions, step-by-step explanations, and real examples for ${subTopics.join(', ')}. ${mainSentences[2] || topicDefinitionEn}`,
     vocabulary: Array.from(vocabMap.values()).slice(0, 6),
-    funFact:
-      mainSentences.find((s) => /\d|percent|million|billion|only|first|largest|fastest/i.test(s)) ||
-      `Discovery Fact: Exploring "${mainTopic}" connects ${subTopics.slice(0, 3).join(' and ')} to real-world phenomena around us!`,
+    funFact: funFactText,
     activity: `Hands-On Activity: Draw a labeled step-by-step diagram of "${mainTopic}" highlighting ${subTopics.join(', ')} and explain each stage aloud!`,
     homeAssignmentItems,
     studyPracticeItems,

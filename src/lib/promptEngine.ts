@@ -12,7 +12,6 @@ import type {
   GroundedResearchPayload,
   HomeworkPack,
   HomeworkQuestionItem,
-  ResearchedCheckItem,
   SceneItem,
   SceneSectionType,
   StudyConceptNote,
@@ -35,12 +34,18 @@ export interface PreviousLessonContext {
 interface ConceptModule {
   title: string;
   keyword: string;
+  definitionEn: string;
+  definitionKn: string;
   teacherEn: string;
   teacherKn: string;
+  howItWorksEn: string;
+  howItWorksKn: string;
   studentEn: string;
   studentKn: string;
   exampleEn: string;
   exampleKn: string;
+  secondExampleEn: string;
+  secondExampleKn: string;
   quizQuestion: string;
   quizOptions: [string, string, string, string];
   quizAnswer: string;
@@ -54,28 +59,46 @@ interface ConceptModule {
 
 interface DomainKnowledge {
   match: RegExp;
+  topicDefinitionEn: string;
+  topicDefinitionKn: string;
   hookQuestion: string;
   hookStudent: string;
   introSummary: string;
+  applicationsEn: string;
+  applicationsKn: string;
+  memoryTipEn: string;
+  memoryTipKn: string;
   modules: ConceptModule[];
 }
 
 const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
   {
     match: /\b(ai|artificial intelligence|machine learning|neural|vision)\b/i,
+    topicDefinitionEn: 'Artificial Intelligence (AI) is computer technology that studies examples, spots patterns, and solves smart tasks like seeing, listening, and predicting.',
+    topicDefinitionKn: 'ಕೃತಕ ಬುದ್ಧಿಮತ್ತೆ (AI) ಎಂದರೆ ಉದಾಹರಣೆಗಳಿಂದ ಮಾದರಿಗಳನ್ನು ಕಲಿತು ಚಿತ್ರ, ಧ್ವನಿ ಮತ್ತು ಸಮಸ್ಯೆಗಳನ್ನು ಬಿಡಿಸುವ ಸ್ಮಾರ್ಟ್ ಕಂಪ್ಯೂಟರ್ ತಂತ್ರಜ್ಞಾನ.',
     hookQuestion: 'How does an AI system learn to recognize your drawing or answer questions like a smart helper?',
     hookStudent: 'Teacher, computers only follow code! So how can AI actually learn from pictures and sounds?',
     introSummary: 'Artificial Intelligence works by studying many examples, finding hidden patterns, testing predictions, and improving with human feedback.',
+    applicationsEn: 'Today AI helps doctors read X-rays faster, guides weather alerts for farmers, translates languages instantly, and powers accessibility tools for learners.',
+    applicationsKn: 'ಇಂದು AI ವೈದ್ಯರಿಗೆ ಎಕ್ಸ್-ರೇ ಪರೀಕ್ಷೆ, ರೈತರಿಗೆ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ ಮತ್ತು ಭಾಷಾ ಅನುವಾದದಲ್ಲಿ ಸಹಾಯ ಮಾಡುತ್ತದೆ.',
+    memoryTipEn: 'Remember D-P-F: clean Data in -> Pattern clues learned -> Feedback keeps AI safe and smart!',
+    memoryTipKn: 'ನೆನಪಿನ ಸೂತ್ರ D-P-F: ಉತ್ತಮ ಡೇಟಾ -> ಮಾದರಿ ಗುರುತಿಸುವಿಕೆ -> ಮಾನವ ತಿದ್ದುಪಡಿ!',
     modules: [
       {
         title: 'Training Data & Examples',
         keyword: 'DATA',
+        definitionEn: 'Definition: Training Data is a clean, carefully labeled collection of examples (pictures, words, or numbers) that teaches an AI model what to look for.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಟ್ರೇನಿಂಗ್ ಡೇಟಾ ಎಂದರೆ AI ಕಲಿಯಲು ನೀಡುವ ಸ್ಪಷ್ಟ ಮತ್ತು ಹೆಸರಿಸಿದ ಉದಾಹರಣೆಗಳ ಸಂಗ್ರಹ.',
         teacherEn: 'First, Teacher shows the AI model hundreds of labeled examples—like ripe mangoes vs green leaves—so it notices key visual clues.',
         teacherKn: 'ಮೊದಲಿಗೆ ನಾವು AI ಗೆ ಹಲವು ಉದಾಹರಣೆಗಳನ್ನು ತೋರಿಸುತ್ತೇವೆ, ಆಗ ಅದು ಮುಖ್ಯ ಸುಳಿವುಗಳನ್ನು ಗಮನಿಸುತ್ತದೆ.',
-        studentEn: 'Oh, Teacher! That is just like how I practiced reading fruit flashcards before my school quiz!',
-        studentKn: 'ಓಹ್ ಟೀಚರ್! ನಾನು ರಸಪ್ರಶ್ನೆಗೆ ಮುನ್ನ ಚಿತ್ರ ಕಾರ್ಡ್‌ಗಳನ್ನು ಅಭ್ಯಾಸ ಮಾಡಿದಂತೆಯೇ ಇದೆ!',
-        exampleEn: 'Voice assistants and photo sorters use thousands of clean labeled samples to recognize voices and objects accurately.',
-        exampleKn: 'ಧ್ವನಿ ಸಹಾಯಕಗಳು ಮತ್ತು ಫೋಟೋ ಆಪ್‌ಗಳು ಸಾವಿರಾರು ಉದಾಹರಣೆಗಳಿಂದ ವಸ್ತುಗಳನ್ನು ಗುರುತಿಸುತ್ತವೆ.',
+        howItWorksEn: 'Step by step, every label acts like an answer key: the clearer and more varied the examples, the smarter and fairer the AI becomes.',
+        howItWorksKn: 'ಪ್ರತಿಯೊಂದು ಲೇಬಲ್ ಉತ್ತರದ ಕೀಲಿಯಂತೆ ಕೆಲಸ ಮಾಡಿ AI ಗೆ ನಿಖರವಾಗಿ ಕಲಿಸುತ್ತದೆ.',
+        studentEn: 'Oh, Teacher! That is just like how I practiced reading fruit flashcards before understanding new ones! How does more variety help?',
+        studentKn: 'ಓಹ್ ಟೀಚರ್! ನಾನು ಚಿತ್ರ ಕಾರ್ಡ್‌ಗಳನ್ನು ಅಭ್ಯಾಸ ಮಾಡಿದಂತೆಯೇ ಇದೆ! ವಿಭಿನ್ನ ಉದಾಹರಣೆಗಳು ಹೇಗೆ ಸಹಾಯ ಮಾಡುತ್ತವೆ?',
+        exampleEn: 'Example 1: Photo sorters study thousands of labeled animal photos from sunny, shady, and indoor angles to tell a cat apart from a puppy.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಫೋಟೋ ಆಪ್‌ಗಳು ಸಾವಿರಾರು ಬೆಕ್ಕು ಮತ್ತು ನಾಯಿಮರಿ ಚಿತ್ರಗಳಿಂದ ವ್ಯತ್ಯಾಸ ಕಲಿಯುತ್ತವೆ.',
+        secondExampleEn: 'Example 2: Voice assistants study many children and adult voices speaking clearly so they still understand different accents accurately.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಧ್ವನಿ ಸಹಾಯಕಗಳು ಹಲವು ರೀತಿಯ ಧ್ವನಿಗಳನ್ನು ಕಲಿತು ಸರಿಯಾಗಿ ಅರ್ಥಮಾಡಿಕೊಳ್ಳುತ್ತವೆ.',
         quizQuestion: 'What does an AI model need first in order to start learning accurately?',
         quizOptions: ['Lots of labeled examples', 'Paint brushes', 'Paper airplanes', 'Loud music only'],
         quizAnswer: 'Lots of labeled examples',
@@ -89,12 +112,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Pattern Recognition',
         keyword: 'PATTERNS',
+        definitionEn: 'Definition: Pattern Recognition is the ability of an AI model to spot repeating shapes, colors, sounds, or number clues in brand-new data.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಪ್ಯಾಟರ್ನ್ ರೆಕಗ್ನಿಷನ್ ಎಂದರೆ ಹೊಸ ಮಾಹಿತಿಯಲ್ಲಿ ಪುನರಾವರ್ತಿತ ಆಕಾರ, ಬಣ್ಣ ಅಥವಾ ಧ್ವನಿ ಸುಳಿವುಗಳನ್ನು ಗುರುತಿಸುವ ಸಾಮರ್ಥ್ಯ.',
         teacherEn: 'Next, inside layers of math nodes, the model spots repeating patterns—such as curved edges, colors, or word combinations.',
         teacherKn: 'ಮುಂದೆ ಗಣಿತದ ಪದರಗಳಲ್ಲಿ AI ಪುನರಾವರ್ತಿತ ಆಕಾರಗಳು ಮತ್ತು ಮಾದರಿಗಳನ್ನು ಕಂಡುಹಿಡಿಯುತ್ತದೆ.',
+        howItWorksEn: 'Each math layer combines tiny clues—lines become ears, textures become fur—until the AI predicts the whole object confidently.',
+        howItWorksKn: 'ಸಣ್ಣ ಗೆರೆಗಳು ಮತ್ತು ಆಕಾರಗಳನ್ನು ಜೋಡಿಸಿ AI ಪೂರ್ಣ ವಸ್ತುವನ್ನು ಗುರುತಿಸುತ್ತದೆ.',
         studentEn: 'Teacher, so instead of memorizing one picture forever, it learns the pattern rules that work on brand-new pictures too!',
         studentKn: 'ಟೀಚರ್, ಅಂದರೆ ಒಂದೇ ಚಿತ್ರವನ್ನು ಬಾಯಿಪಾಠ ಮಾಡದೆ ಹೊಸ ಚಿತ್ರಗಳಲ್ಲೂ ಮಾದರಿ ಗುರುತಿಸುತ್ತದೆ!',
-        exampleEn: 'When a camera spots a smiling face automatically, it is matching eye and smile patterns learned earlier.',
-        exampleKn: 'ಕ್ಯಾಮೆರಾ ನಗುವ ಮುಖವನ್ನು ಗುರುತಿಸುವುದು ಮಾದರಿ ಗುರುತಿಸುವಿಕೆಯ ಉದಾಹರಣೆಯಾಗಿದೆ.',
+        exampleEn: 'Example 1: When a camera draws a box around a smiling face automatically, it matches eye, nose, and smile shape patterns learned earlier.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಕ್ಯಾಮೆರಾ ನಗುವ ಮುಖವನ್ನು ಗುರುತಿಸುವುದು ಮಾದರಿ ಗುರುತಿಸುವಿಕೆಯಾಗಿದೆ.',
+        secondExampleEn: 'Example 2: Weather satellites match swirling cloud spiral patterns to warn coastal towns early when a monsoon storm forms.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಹವಾಮಾನ ಉಪಗ್ರಹಗಳು ಮೋಡಗಳ ಮಾದರಿ ನೋಡಿ ಮಳೆ ಮುನ್ಸೂಚನೆ ನೀಡುತ್ತವೆ.',
         quizQuestion: 'How does AI recognize a brand-new puppy photo it has never seen before?',
         quizOptions: ['By matching learned visual patterns', 'By guessing blindly every time', 'By calling a friend', 'By changing screen brightness'],
         quizAnswer: 'By matching learned visual patterns',
@@ -108,12 +137,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Feedback & Responsible AI',
         keyword: 'SAFETY',
+        definitionEn: 'Definition: Responsible AI means testing predictions with human feedback so computer helpers stay accurate, fair, kind, and safe for everyone.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಜವಾಬ್ದಾರಿಯುತ AI ಎಂದರೆ ಮಾನವ ತಿದ್ದುಪಡಿ ಮೂಲಕ ತಂತ್ರಜ್ಞಾನವನ್ನು ನ್ಯಾಯಯುತ, ಸುರಕ್ಷಿತ ಮತ್ತು ನಿಖರವಾಗಿಡುವುದು.',
         teacherEn: 'Finally, when AI makes a wrong guess, feedback corrects its weights—and humans always stay captains to keep AI fair and safe.',
         teacherKn: 'ಕೊನೆಯದಾಗಿ ತಪ್ಪಾದಾಗ ತಿದ್ದುಪಡಿ ಸಿಗುತ್ತದೆ, ಮತ್ತು ತಂತ್ರಜ್ಞಾನ ನ್ಯಾಯವಾಗಿರಲು ಮನುಷ್ಯರೇ ಮಾರ್ಗದರ್ಶಕರು.',
+        howItWorksEn: 'Just like correcting a practice notebook, comparing the AI guess against the real truth teaches the model how to adjust next time.',
+        howItWorksKn: 'ತಪ್ಪಾದ ಊಹೆಗಳನ್ನು ಸರಿಪಡಿಸುವುದರಿಂದ AI ಮುಂದಿನ ಬಾರಿ ಇನ್ನಷ್ಟು ನಿಖರವಾಗುತ್ತದೆ.',
         studentEn: 'Now I see, Teacher! Curious students guide technology with kindness, fairness, and double-checking!',
         studentKn: 'ಈಗ ಅರ್ಥವಾಯಿತು ಟೀಚರ್! ಮನುಷ್ಯರ ಮಾರ್ಗದರ್ಶನದೊಂದಿಗೆ AI ಸುರಕ್ಷಿತವಾಗಿರುತ್ತದೆ!',
-        exampleEn: 'Doctors check AI X-ray suggestions carefully so human care and machine speed work as a team.',
-        exampleKn: 'ವೈದ್ಯರು ಮತ್ತು AI ಸೇರಿ ರೋಗಿಗಳಿಗೆ ವೇಗವಾಗಿ ಮತ್ತು ಸುರಕ್ಷಿತವಾಗಿ ಚಿಕಿತ್ಸೆ ನೀಡುತ್ತಾರೆ.',
+        exampleEn: 'Example 1: Doctors check AI X-ray suggestions carefully so human care and machine speed work together as a safe hospital team.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ವೈದ್ಯರು AI ಸಲಹೆಯನ್ನು ಪರಿಶೀಲಿಸಿ ರೋಗಿಗಳಿಗೆ ಸುರಕ್ಷಿತ ಚಿಕಿತ್ಸೆ ನೀಡುತ್ತಾರೆ.',
+        secondExampleEn: 'Example 2: Teachers and engineers review translation apps so regional idioms and respectful words are never misunderstood.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಶಿಕ್ಷಕರು ಮತ್ತು ಎಂಜಿನಿಯರ್‌ಗಳು ಭಾಷಾ ಆಪ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ಸರಿಯಾದ ಅರ್ಥ ಕಾಪಾಡುತ್ತಾರೆ.',
         quizQuestion: 'Who stays responsible for keeping AI fair, safe, and helpful?',
         quizOptions: ['Humans & engineers', 'No one at all', 'Empty batteries', 'Only the keyboard'],
         quizAnswer: 'Humans & engineers',
@@ -128,19 +163,31 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
   },
   {
     match: /\b(code|coding|program|python|loop|algorithm|scratch)\b/i,
+    topicDefinitionEn: 'Coding is the skill of writing clear step-by-step instructions (algorithms, sequences, loops, and conditions) that computers follow accurately.',
+    topicDefinitionKn: 'ಕೋಡಿಂಗ್ ಎಂದರೆ ಕಂಪ್ಯೂಟರ್‌ಗೆ ಸ್ಪಷ್ಟ ಕ್ರಮಬದ್ಧ ಸೂಚನೆಗಳನ್ನು (ಅಲ್ಗಾರಿದಮ್, ಲೂಪ್ ಮತ್ತು ಷರತ್ತುಗಳು) ಬರೆಯುವ ಕಲೆ.',
     hookQuestion: 'What happens if you give a robot cooking steps in a jumbled, out-of-order list?',
     hookStudent: 'Haha Teacher, it might pour milk before putting the cup down! Order matters a lot in coding!',
     introSummary: 'Coding turns human logic into clear ordered sequences, smart loops, and branching decisions that computers execute reliably.',
+    applicationsEn: 'Coding powers school learning games, hospital monitors, animated movies, space rovers on Mars, and classroom robots.',
+    applicationsKn: 'ಕೋಡಿಂಗ್ ಶೈಕ್ಷಣಿಕ ಆಟಗಳು, ಆಸ್ಪತ್ರೆ ಯಂತ್ರಗಳು, ಅನಿಮೇಷನ್ ಸಿನಿಮಾಗಳು ಮತ್ತು ಬಾಹ್ಯಾಕಾಶ ರೋವರ್‌ಗಳನ್ನು ನಡೆಸುತ್ತದೆ.',
+    memoryTipEn: 'Remember S-L-C: Sequence = exact Order, Loop = Repeat smartly, Conditional (IF) = Make a choice!',
+    memoryTipKn: 'ನೆನಪಿನ ಸೂತ್ರ S-L-C: ಕ್ರಮ (Sequence) -> ಪುನರಾವರ್ತನೆ (Loop) -> ನಿರ್ಧಾರ (IF)!',
     modules: [
       {
         title: 'Algorithms & Sequences',
         keyword: 'SEQUENCE',
+        definitionEn: 'Definition: An Algorithm is a clear step-by-step recipe to solve a problem, and a Sequence means running those steps in exact order.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಅಲ್ಗಾರಿದಮ್ ಎಂದರೆ ಸಮಸ್ಯೆ ಬಿಡಿಸುವ ಹಂತ-ಹಂತದ ವಿಧಾನ, ಮತ್ತು ಸೀಕ್ವೆನ್ಸ್ ಎಂದರೆ ಸರಿಯಾದ ಕ್ರಮದಲ್ಲಿ ನಡೆಸುವುದು.',
         teacherEn: 'An algorithm is a step-by-step recipe. Notice on our chalkboard: Step 1 must finish cleanly before Step 2 begins.',
         teacherKn: 'ಅಲ್ಗಾರಿದಮ್ ಅಂದರೆ ಹಂತ-ಹಂತದ ಸ್ಪಷ್ಟ ಪಾಕವಿಧಾನದಂತೆ ಕ್ರಮಬದ್ಧ ಸೂಚನೆಗಳ ಪಟ್ಟಿ.',
+        howItWorksEn: 'Because a computer reads instructions literally from top to bottom, putting each command in the right order guarantees the expected outcome.',
+        howItWorksKn: 'ಕಂಪ್ಯೂಟರ್ ಮೇಲಿನಿಂದ ಕೆಳಕ್ಕೆ ಪ್ರತಿಯೊಂದು ಸಾಲನ್ನು ಓದುವುದರಿಂದ ಸರಿಯಾದ ಕ್ರಮ ಅಗತ್ಯ.',
         studentEn: 'Got it, Teacher! If I swap two lines in a sequence, the sprite walks the wrong way right away!',
         studentKn: 'ಅರ್ಥವಾಯಿತು ಟೀಚರ್! ಕ್ರಮ ಬದಲಿಸಿದರೆ ಪಾತ್ರ ತಪ್ಪು ದಾರಿಯಲ್ಲಿ ನಡೆಯುತ್ತದೆ!',
-        exampleEn: 'Traffic lights follow a strict timed sequence: Green, then Yellow, then Red—never out of order.',
-        exampleKn: 'ಟ್ರಾಫಿಕ್ ಸಿಗ್ನಲ್ ದೀಪಗಳು ಹಸಿರು, ಹಳದಿ ಮತ್ತು ಕೆಂಪು ಕ್ರಮವನ್ನು ಪಾಲಿಸುತ್ತವೆ.',
+        exampleEn: 'Example 1: Traffic lights follow a strict timed sequence—Green, then Yellow, then Red—never scrambling out of order.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಟ್ರಾಫಿಕ್ ಸಿಗ್ನಲ್ ದೀಪಗಳು ಹಸಿರು, ಹಳದಿ ಮತ್ತು ಕೆಂಪು ಕ್ರಮವನ್ನು ಪಾಲಿಸುತ್ತವೆ.',
+        secondExampleEn: 'Example 2: Brushing teeth follows a fixed morning algorithm: pick brush -> apply paste -> brush gently -> rinse clean!',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಬೆಳಿಗ್ಗೆ ಹಲ್ಲುಜ್ಜುವ ಹಂತಗಳು ಸಹ ಒಂದು ನಿಖರ ಅಲ್ಗಾರಿದಮ್‌ನಂತಿವೆ.',
         quizQuestion: 'What do we call a clear, ordered step-by-step set of instructions for a computer?',
         quizOptions: ['Algorithm', 'Wallpaper', 'Battery pack', 'Speaker cone'],
         quizAnswer: 'Algorithm',
@@ -154,12 +201,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Loops & Conditionals',
         keyword: 'LOOPS',
+        definitionEn: 'Definition: A Loop repeats a block of code automatically, while a Conditional (IF statement) chooses an action based on whether a rule is true.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಲೂಪ್ ಒಂದೇ ಸೂಚನೆಯನ್ನು ಪುನರಾವರ್ತಿಸಿದರೆ, IF ಷರತ್ತು ಸತ್ಯ-ಅಸತ್ಯದ ಆಧಾರದ ಮೇಲೆ ನಿರ್ಧಾರ ತೆಗೆದುಕೊಳ್ಳುತ್ತದೆ.',
         teacherEn: 'When a robot needs to water 10 plants, a loop repeats the rule cleanly—and an IF condition decides when to stop or branch!',
         teacherKn: 'ಒಂದೇ ಕೆಲಸವನ್ನು ಹತ್ತು ಬಾರಿ ಪುನರಾವರ್ತಿಸಲು ಲೂಪ್ ಮತ್ತು ನಿರ್ಧಾರ ತೆಗೆದುಕೊಳ್ಳಲು IF ಷರತ್ತು ಬಳಸುತ್ತೇವೆ.',
+        howItWorksEn: 'Loops save effort and keep code short, while IF...ELSE checks sensors or scores so your program reacts smartly in real time.',
+        howItWorksKn: 'ಲೂಪ್‌ಗಳು ಕೋಡ್ ಚಿಕ್ಕದಾಗಿಸುತ್ತವೆ ಮತ್ತು IF ಷರತ್ತುಗಳು ಆಟಗಳಿಗೆ ಬುದ್ಧಿವಂತಿಕೆ ನೀಡುತ್ತವೆ.',
         studentEn: 'Teacher, that saves dozens of lines of code AND lets my game check if the player scored a star!',
         studentKn: 'ಟೀಚರ್, ಇದರಿಂದ ಕೋಡ್ ಚಿಕ್ಕದಾಗುತ್ತದೆ ಮತ್ತು ಆಟದಲ್ಲಿ ಅಂಕಗಳನ್ನು ಎಣಿಸಬಹುದು!',
-        exampleEn: 'A washing machine repeats spin cycles in a loop and uses an IF sensor to stop when clothes are rinsed.',
-        exampleKn: 'ವಾಷಿಂಗ್ ಮೆಷಿನ್ ಲೂಪ್ ಬಳಸಿ ತಿರುಗುತ್ತದೆ ಮತ್ತು ಸಮಯ ಮುಗಿದಾಗ ನಿಲ್ಲುತ್ತದೆ.',
+        exampleEn: 'Example 1: A washing machine repeats spin cycles in a loop and uses an IF water-sensor check to stop when clothes are rinsed.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ವಾಷಿಂಗ್ ಮೆಷಿನ್ ಲೂಪ್ ಬಳಸಿ ತಿರುಗುತ್ತದೆ ಮತ್ತು ಸಮಯ ಮುಗಿದಾಗ ನಿಲ್ಲುತ್ತದೆ.',
+        secondExampleEn: 'Example 2: In a platform game, a loop keeps the score ticking while "IF touching star THEN add 10 points" celebrates every catch!',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಆಟದಲ್ಲಿ ಲೂಪ್ ಚಾಲನೆಯಲ್ಲಿರುತ್ತದೆ ಮತ್ತು ನಕ್ಷತ್ರ ಮುಟ್ಟಿದಾಗ ಅಂಕ ಸೇರಿಸುತ್ತದೆ.',
         quizQuestion: 'Which coding block repeats an action automatically without rewriting it many times?',
         quizOptions: ['Loop', 'Sticker', 'Margin', 'Font size'],
         quizAnswer: 'Loop',
@@ -174,19 +227,31 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
   },
   {
     match: /\b(solar system|planet|sun|earth|mars|jupiter|moon|space|orbit|galaxy)\b/i,
+    topicDefinitionEn: 'The Solar System is our cosmic neighborhood consisting of the central star (the Sun), eight orbiting planets, moons, asteroids, and comets held together by gravity.',
+    topicDefinitionKn: 'ಸೌರಮಂಡಲ ಎಂದರೆ ಕೇಂದ್ರ ನಕ್ಷತ್ರವಾದ ಸೂರ್ಯ, ಎಂಟು ಗ್ರಹಗಳು, ಚಂದ್ರರು ಮತ್ತು ಕ್ಷುದ್ರಗ್ರಹಗಳನ್ನು ಗುರುತ್ವಾಕರ್ಷಣೆಯಿಂದ ಹಿಡಿದಿಟ್ಟಿರುವ ಬಾಹ್ಯಾಕಾಶ ಕುಟುಂಬ.',
     hookQuestion: 'Why do all eight planets keep circling around the Sun instead of floating away into deep space?',
     hookStudent: 'Teacher! Does an invisible cosmic string hold Earth in its circular path around the Sun?',
     introSummary: 'The Solar System is our Sun and all planets, moons, and rocky bodies held in balanced orbits by gravity.',
+    applicationsEn: 'Space telescopes, weather satellites, GPS maps, and Mars rovers all rely on precise gravity and orbit math discovered from our Solar System.',
+    applicationsKn: 'ಬಾಹ್ಯಾಕಾಶ ದೂರದರ್ಶಕಗಳು, ಜಿಪಿಎಸ್ ಉಪಗ್ರಹಗಳು ಮತ್ತು ಮಂಗಳ ರೋವರ್‌ಗಳು ಸೌರಮಂಡಲದ ಕಕ್ಷೆಯ ನಿಯಮಗಳನ್ನು ಬಳಸುತ್ತವೆ.',
+    memoryTipEn: 'Planet order tip: "My Very Educated Mother Just Served Us Noodles" -> Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune!',
+    memoryTipKn: 'ಗ್ರಹಗಳ ಕ್ರಮ: ಬುಧ, ಶುಕ್ರ, ಭೂಮಿ, ಮಂಗಳ, ಗುರು, ಶನಿ, ಯುರೇನಸ್, ನೆಪ್ಚೂನ್!',
     modules: [
       {
         title: 'The Sun & Gravity',
         keyword: 'GRAVITY',
+        definitionEn: 'Definition: Gravity is the invisible pulling force between objects with mass; the Sun’s enormous mass creates the pull keeping planets in curved orbits.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಗುರುತ್ವಾಕರ್ಷಣೆ ಎಂದರೆ ದ್ರವ್ಯರಾಶಿ ಹೊಂದಿರುವ ವಸ್ತುಗಳ ನಡುವಿನ ಆಕರ್ಷಣಾ ಬಲ; ಸೂರ್ಯನ ಗುರುತ್ವವು ಗ್ರಹಗಳನ್ನು ಕಕ್ಷೆಯಲ್ಲಿಡುತ್ತದೆ.',
         teacherEn: 'At the center sits the Sun—a glowing star holding 99.8% of our system mass—creating strong gravity that guides every orbit.',
         teacherKn: 'ಸೌರಮಂಡಲದ ಕೇಂದ್ರದಲ್ಲಿರುವ ಸೂರ್ಯನ ಗುರುತ್ವಾಕರ್ಷಣ ಶಕ್ತಿಯು ಎಲ್ಲಾ ಗ್ರಹಗಳನ್ನು ಕಕ್ಷೆಯಲ್ಲಿ ಹಿಡಿದಿಡುತ್ತದೆ.',
+        howItWorksEn: 'Each planet travels fast sideways while gravity gently pulls inward toward the Sun; that balance creates a smooth, endless orbit.',
+        howItWorksKn: 'ಗ್ರಹದ ವೇಗ ಮತ್ತು ಸೂರ್ಯನ ಆಕರ್ಷಣೆ ಸಮತೋಲನಗೊಂಡಾಗ ಕಕ್ಷೆ ನಿರಂತರವಾಗಿ ನಡೆಯುತ್ತದೆ.',
         studentEn: 'Aha, Teacher! So gravity acts like that invisible pull keeping Earth moving steadily around the Sun!',
         studentKn: 'ಆಹಾ ಟೀಚರ್! ಸೂರ್ಯನ ಗುರುತ್ವಾಕರ್ಷಣೆಯೇ ಭೂಮಿಯನ್ನು ಅದೇ ದಾರಿಯಲ್ಲಿ ತಿರುಗಿಸುತ್ತದೆ!',
-        exampleEn: 'Just like spinning a ball tied to a ribbon around your hand, forward motion plus inward pull creates a stable orbit.',
-        exampleKn: 'ದಾರಕ್ಕೆ ಕಟ್ಟಿದ ಚೆಂಡನ್ನು ತಿರುಗಿಸಿದಂತೆ, ಆಕರ್ಷಣೆಯು ಗ್ರಹಗಳನ್ನು ಕಕ್ಷೆಯಲ್ಲಿ ಇಡುತ್ತದೆ.',
+        exampleEn: 'Example 1: Just like spinning a soft ball tied to a ribbon around your hand, forward speed plus inward pull creates a steady circle.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ದಾರಕ್ಕೆ ಕಟ್ಟಿದ ಚೆಂಡನ್ನು ತಿರುಗಿಸಿದಂತೆ, ಆಕರ್ಷಣೆಯು ಗ್ರಹಗಳನ್ನು ಕಕ್ಷೆಯಲ್ಲಿ ಇಡುತ್ತದೆ.',
+        secondExampleEn: 'Example 2: Earth’s own gravity holds our Moon in orbit around us and creates gentle ocean tides every single day.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಭೂಮಿಯ ಗುರುತ್ವಾಕರ್ಷಣೆಯು ಚಂದ್ರನನ್ನು ಕಕ್ಷೆಯಲ್ಲಿ ಹಿಡಿದಿಟ್ಟು ಸಮುದ್ರದ ಉಬ್ಬರವಿಳಿತ ತರುತ್ತದೆ.',
         quizQuestion: 'Which force keeps all planets moving in curved orbits around the Sun?',
         quizOptions: ['Gravity', 'Magnetism from shoes', 'Wind', 'Ocean waves'],
         quizAnswer: 'Gravity',
@@ -200,12 +265,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Inner Rocky vs Outer Gas Giants',
         keyword: 'PLANETS',
+        definitionEn: 'Definition: Inner planets are smaller worlds with solid rocky crusts near the Sun, whereas outer planets are gigantic balls of gas and ice farther away.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಒಳಗಿನ ಗ್ರಹಗಳು ಕಲ್ಲಿನ ಮೇಲ್ಮೈ ಹೊಂದಿದ್ದರೆ, ಹೊರಗಿನ ಗ್ರಹಗಳು ಅನಿಲ ಮತ್ತು ಮಂಜುಗಡ್ಡೆಯ ದೈತ್ಯ ಗ್ರಹಗಳಾಗಿವೆ.',
         teacherEn: 'The four inner planets—Mercury, Venus, Earth, Mars—are rocky; beyond the asteroid belt spin giant Jupiter, Saturn, Uranus, and Neptune.',
         teacherKn: 'ಬುಧ, ಶುಕ್ರ, ಭೂಮಿ, ಮಂಗಳ ಕಲ್ಲಿನ ಗ್ರಹಗಳಾದರೆ ಗುರು, ಶನಿ, ಯುರೇನಸ್, ನೆಪ್ಚೂನ್ ಅನಿಲ ಮತ್ತು ಹಿಮದ ದೈತ್ಯ ಗ್ರಹಗಳು.',
+        howItWorksEn: 'Close to the hot young Sun, only heavy rocks and metals stayed solid; farther out in the cold, gases and ice gathered into huge planets.',
+        howItWorksKn: 'ಸೂರ್ಯನ ಹತ್ತಿರ ಕಲ್ಲುಗಳು ಉಳಿದರೆ ದೂರದ ತಂಪಾದ ಭಾಗದಲ್ಲಿ ಅನಿಲ ದೈತ್ಯ ಗ್ರಹಗಳು ರೂಪುಗೊಂಡವು.',
         studentEn: 'Teacher! Earth sits right in the Goldilocks zone—not too boiling like Mercury and not freezing like Neptune!',
         studentKn: 'ಟೀಚರ್! ಭೂಮಿ ಸರಿಯಾದ ದೂರದಲ್ಲಿ ಇರುವುದರಿಂದ ಇಲ್ಲಿ ನೀರು ಮತ್ತು ಜೀವಸಂಕುಲ ಸಾಧ್ಯವಾಗಿದೆ!',
-        exampleEn: 'Jupiter is so wide that over 1,300 Earths could fit inside, and Saturn shines with icy ring highways.',
-        exampleKn: 'ಗುರು ಗ್ರಹ ಅತ್ಯಂತ ದೊಡ್ಡದಾಗಿದೆ ಮತ್ತು ಶನಿ ಗ್ರಹವು ಮಂಜುಗಡ್ಡೆಯ ಸುಂದರ ಉಂಗುರಗಳನ್ನು ಹೊಂದಿದೆ.',
+        exampleEn: 'Example 1: Jupiter is so wide that over 1,300 Earths could fit inside, and Saturn shines with bright icy ring highways.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಗುರು ಗ್ರಹ ಅತ್ಯಂತ ದೊಡ್ಡದಾಗಿದೆ ಮತ್ತು ಶನಿ ಗ್ರಹವು ಮಂಜುಗಡ್ಡೆಯ ಸುಂದರ ಉಂಗುರಗಳನ್ನು ಹೊಂದಿದೆ.',
+        secondExampleEn: 'Example 2: Mars glows rusty red because iron dust covers its rocky surface, which NASA rovers explore like science labs on wheels.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಮಂಗಳ ಗ್ರಹದ ಮೇಲ್ಮೈಯಲ್ಲಿರುವ ಕಬ್ಬಿಣದ ಧೂಳು ಅದಕ್ಕೆ ಕೆಂಪು ಬಣ್ಣ ನೀಡುತ್ತದೆ.',
         quizQuestion: 'Which four planets are closest to the Sun and made mainly of rock?',
         quizOptions: ['Mercury, Venus, Earth, Mars', 'Jupiter, Saturn, Uranus, Neptune', 'Pluto and Ceres only', 'Moon and Titan'],
         quizAnswer: 'Mercury, Venus, Earth, Mars',
@@ -220,19 +291,31 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
   },
   {
     match: /\b(plant|photosynthesis|leaf|leaves|chlorophyll|seed|botany|water cycle|rain|evaporation|condensation)\b/i,
+    topicDefinitionEn: 'Photosynthesis is the natural process where green plants use sunlight, water, and carbon dioxide to make sugar food and release oxygen, supported by Earth’s water cycle.',
+    topicDefinitionKn: 'ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ ಎಂದರೆ ಹಸಿರು ಸಸ್ಯಗಳು ಸೂರ್ಯನ ಬೆಳಕು, ನೀರು ಮತ್ತು ಕಾರ್ಬನ್ ಡೈಆಕ್ಸೈಡ್ ಬಳಸಿ ಆಹಾರ ತಯಾರಿಸಿ ಆಮ್ಲಜನಕ ಬಿಡುಗಡೆ ಮಾಡುವ ಪ್ರಕ್ರಿಯೆ.',
     hookQuestion: 'How does nature recycle water and make fresh food using nothing but sunlight, air, water, and green leaves?',
     hookStudent: 'Teacher! Plants have no kitchens or stoves—how do green leaves cook sugar right in the sunlight?',
     introSummary: 'Nature works through sun-powered cycles: leaves capture sunlight via chlorophyll for photosynthesis while solar heat drives the water cycle.',
+    applicationsEn: 'Forests purify city air, healthy crops feed billions of families, rainwater harvesting refills groundwater, and school gardens cool our neighborhoods.',
+    applicationsKn: 'ಕಾಡುಗಳು ಗಾಳಿಯನ್ನು ಶುದ್ಧೀಕರಿಸುತ್ತವೆ, ಬೆಳೆಗಳು ಆಹಾರ ನೀಡುತ್ತವೆ ಮತ್ತು ಮಳೆನೀರು ಕೊಯ್ಲು ಭೂಮಿಯ ನೀರನ್ನು ಉಳಿಸುತ್ತದೆ.',
+    memoryTipEn: 'Remember: Sun + Water + CO2 --(Chlorophyll)--> Glucose Food + Fresh Oxygen!',
+    memoryTipKn: 'ನೆನಪಿನ ಸೂತ್ರ: ಸೂರ್ಯನ ಬೆಳಕು + ನೀರು + CO2 -> ಗ್ಲೂಕೋಸ್ ಆಹಾರ + ಆಮ್ಲಜನಕ!',
     modules: [
       {
         title: 'Sunlight, Chlorophyll & Inputs',
         keyword: 'CHLOROPHYLL',
+        definitionEn: 'Definition: Chlorophyll is the bright green pigment inside plant leaves that absorbs sunlight energy to power food-making.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಕ್ಲೋರೋಫಿಲ್ ಎಂದರೆ ಎಲೆಗಳ ಒಳಗಿರುವ ಹಸಿರು ವರ್ಣದ್ರವ್ಯ; ಇದು ಸೂರ್ಯನ ಬೆಳಕನ್ನು ಹೀರಿ ಆಹಾರ ತಯಾರಿಕೆಗೆ ಶಕ್ತಿ ನೀಡುತ್ತದೆ.',
         teacherEn: 'Notice on the green board: roots drink water, tiny leaf pores breathe carbon dioxide, and green chlorophyll traps bright sunlight.',
         teacherKn: 'ಬೇರುಗಳು ನೀರು ಹೀರುತ್ತವೆ, ಎಲೆಗಳು ಕಾರ್ಬನ್ ಡೈಆಕ್ಸೈಡ್ ಮತ್ತು ಸೂರ್ಯನ ಬೆಳಕನ್ನು ಕ್ಲೋರೋಫಿಲ್ ಮೂಲಕ ಪಡೆಯುತ್ತವೆ.',
+        howItWorksEn: 'Inside leaf cells, sunlight energy combines water from roots and CO2 from stomata pores to build glucose sugar and release clean oxygen.',
+        howItWorksKn: 'ಎಲೆಯ ಕೋಶಗಳಲ್ಲಿ ನೀರು ಮತ್ತು ಕಾರ್ಬನ್ ಡೈಆಕ್ಸೈಡ್ ಸೇರಿ ಗ್ಲೂಕೋಸ್ ಮತ್ತು ಆಮ್ಲಜನಕವಾಗುತ್ತವೆ.',
         studentEn: 'Wow, Teacher! So sunlight is the energy spark, water and CO2 are ingredients, and green chlorophyll is the solar panel!',
         studentKn: 'ವಾಹ್ ಟೀಚರ್! ಕ್ಲೋರೋಫಿಲ್ ಸೌರ ಫಲಕದಂತೆ ಸೂರ್ಯನ ಶಕ್ತಿಯನ್ನು ಹಿಡಿದಿಡುತ್ತದೆ!',
-        exampleEn: 'Every morning dew-covered leaf in a garden becomes a silent green solar factory.',
-        exampleKn: 'ತೋಟದ ಪ್ರತಿಯೊಂದು ಹಸಿರು ಎಲೆಯೂ ಸೂರ್ಯನ ಬೆಳಕಿನಲ್ಲಿ ಆಹಾರ ತಯಾರಿಸುತ್ತದೆ.',
+        exampleEn: 'Example 1: Every sunny morning leaf on a mango tree acts like a tiny silent green kitchen baking sugar to grow sweet fruit.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಮಾವಿನ ಮರದ ಪ್ರತಿಯೊಂದು ಹಸಿರು ಎಲೆಯೂ ಹಣ್ಣು ಬೆಳೆಯಲು ಸಕ್ಕರೆ ಆಹಾರ ತಯಾರಿಸುತ್ತದೆ.',
+        secondExampleEn: 'Example 2: If you cover half a leaf with black paper for two days, only the uncovered green side exposed to sun stays healthy and strong.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಕಪ್ಪು ಕಾಗದ ಮುಚ್ಚಿದ ಎಲೆಯ ಭಾಗಕ್ಕೆ ಬೆಳಕು ಸಿಗದೆ ಆಹಾರ ತಯಾರಾಗುವುದಿಲ್ಲ.',
         quizQuestion: 'Which green pigment inside leaves captures sunlight energy?',
         quizOptions: ['Chlorophyll', 'Chalk dust', 'Iron filings', 'Sand'],
         quizAnswer: 'Chlorophyll',
@@ -246,12 +329,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Water Cycle & Continuous Balance',
         keyword: 'CYCLE',
+        definitionEn: 'Definition: The Water Cycle is the continuous natural journey where water evaporates as vapor, condenses into clouds, and falls back as precipitation.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಜಲಚಕ್ರ ಎಂದರೆ ನೀರು ಆವಿಯಾಗಿ, ಮೋಡವಾಗಿ ಸಾಂದ್ರೀಕರಣಗೊಂಡು ಮತ್ತೆ ಮಳೆಯಾಗಿ ಭೂಮಿಗೆ ಮರಳುವ ನಿರಂತರ ಪ್ರಕ್ರಿಯೆ.',
         teacherEn: 'Similarly, sun warmth evaporates ocean water into invisible vapor, which cools into clouds by condensation and returns as rain.',
         teacherKn: 'ಅದೇ ರೀತಿ ಸೂರ್ಯನ ಶಾಖದಿಂದ ನೀರು ಆವಿಯಾಗಿ ಮೋಡಗಳಾಗಿ ಮತ್ತೆ ಮಳೆಯಾಗಿ ಭೂಮಿಗೆ ಬರುತ್ತದೆ.',
+        howItWorksEn: 'Evaporation lifts pure vapor upward, cool high air condenses vapor around dust specks into cloud drops, and gravity pulls heavy rain down to roots.',
+        howItWorksKn: 'ಸೂರ್ಯನ ಶಾಖದಿಂದ ಆವಿಯಾದ ನೀರು ಮೇಲೆ ತಂಪಾಗಿ ಮೋಡಗಳಾಗಿ ಮತ್ತೆ ಮಳೆಯಾಗಿ ಸಸ್ಯಗಳಿಗೆ ಸಿಗುತ್ತದೆ.',
         studentEn: 'Teacher, evaporation rises up, condensation forms fluffy clouds, and precipitation waters every plant again!',
         studentKn: 'ಟೀಚರ್, ಆವಿಯಾಗುವಿಕೆ, ಸಾಂದ್ರೀಕರಣ ಮತ್ತು ಮಳೆ ಸೇರಿ ಭೂಮಿಗೆ ನಿರಂತರ ನೀರು ನೀಡುತ್ತವೆ!',
-        exampleEn: 'Cold water droplets forming on the outside of a chilled steel glass show condensation right in Ajji’s kitchen!',
-        exampleKn: 'ತಣ್ಣನೆಯ ಲೋಟದ ಹೊರಗೆ ನೀರಿನ ಹನಿಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದು ಸಾಂದ್ರೀಕರಣದ ಸುಲಭ ಉದಾಹರಣೆ.',
+        exampleEn: 'Example 1: Cold water droplets forming on the outside of a chilled steel glass show condensation right in Ajji’s kitchen!',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ತಣ್ಣನೆಯ ಲೋಟದ ಹೊರಗೆ ನೀರಿನ ಹನಿಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದು ಸಾಂದ್ರೀಕರಣದ ಸುಲಭ ಉದಾಹರಣೆ.',
+        secondExampleEn: 'Example 2: After morning rain fills a playground puddle, afternoon sunshine slowly warms and evaporates it right back into the air.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಮಳೆ ನೀರಿನ ಗುಂಡಿ ಬಿಸಿಲಿಗೆ ಒಣಗಿ ಆವಿಯಾಗಿ ಮೇಲಕ್ಕೆ ಹೋಗುತ್ತದೆ.',
         quizQuestion: 'What process turns rising water vapor back into tiny cloud droplets when cooled?',
         quizOptions: ['Condensation', 'Erosion', 'Friction', 'Magnetism'],
         quizAnswer: 'Condensation',
@@ -266,19 +355,31 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
   },
   {
     match: /\b(fraction|math|geometry|angle|decimal|multiply|division|number|algebra)\b/i,
+    topicDefinitionEn: 'A Fraction represents equal parts of one whole object or group, written with a top numerator (parts taken) over a bottom denominator (total equal parts).',
+    topicDefinitionKn: 'ಭಿನ್ನರಾಶಿ ಎಂದರೆ ಒಂದು ಪೂರ್ಣ ವಸ್ತುವಿನ ಸಮಾನ ಭಾಗಗಳನ್ನು ತೋರಿಸುವ ಸಂಖ್ಯೆ (ಮೇಲೆ ಅಂಶ, ಕೆಳಗೆ ಛೇದ).',
     hookQuestion: 'Suppose you and three friends share one delicious pizza equally—what number describes a single slice?',
     hookStudent: 'Ooh Teacher! It is less than one whole pizza, so we cannot just say 1 or 2—how do we write part of a whole?',
     introSummary: 'Fractions and mathematics let us measure equal parts of a whole accurately using numerators, denominators, and clear patterns.',
+    applicationsEn: 'Chefs measure recipe cups, carpenters read tape rulers, musicians time half and quarter beats, and pharmacists split exact doses using fractions.',
+    applicationsKn: 'ಅಡುಗೆ ಅಳತೆ ಕಪ್‌ಗಳು, ಸಂಗೀತದ ತಾಳ, ಕಟ್ಟಡ ಅಳತೆ ಮತ್ತು ಔಷಧ ಪ್ರಮಾಣಗಳಲ್ಲಿ ಭಿನ್ನರಾಶಿ ಬಳಸಲಾಗುತ್ತದೆ.',
+    memoryTipEn: 'Remember D for Down = Denominator (total slices in the whole)! N for North (top) = Numerator (slices you take)!',
+    memoryTipKn: 'ನೆನಪಿನ ಸೂತ್ರ: ಛೇದ ಕೆಳಗೆ (ಒಟ್ಟು ಭಾಗಗಳು), ಅಂಶ ಮೇಲೆ (ತೆಗೆದುಕೊಂಡ ಭಾಗಗಳು)!',
     modules: [
       {
         title: 'Numerator & Denominator',
         keyword: 'PARTS',
+        definitionEn: 'Definition: The Denominator (bottom) tells how many equal parts make one whole; the Numerator (top) counts how many of those equal parts are chosen.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಛೇದವು (ಕೆಳಗೆ) ಒಟ್ಟು ಸಮ ಭಾಗಗಳನ್ನು ಮತ್ತು ಅಂಶವು (ಮೇಲೆ) ನಾವು ತೆಗೆದುಕೊಂಡ ಭಾಗಗಳನ್ನು ಸೂಚಿಸುತ್ತದೆ.',
         teacherEn: 'A fraction has two clear numbers: the bottom denominator tells total equal slices; the top numerator counts how many slices we take.',
         teacherKn: 'ಭಿನ್ನರಾಶಿಯಲ್ಲಿ ಕೆಳಗಿನ ಛೇದವು ಒಟ್ಟು ಸಮ ಭಾಗಗಳನ್ನು ಮತ್ತು ಮೇಲಿನ ಅಂಶವು ನಾವು ತೆಗೆದುಕೊಂಡ ಭಾಗಗಳನ್ನು ತೋರಿಸುತ್ತದೆ.',
+        howItWorksEn: 'First verify every piece is exactly equal in size, write total pieces underneath the bar, and write selected pieces right on top.',
+        howItWorksKn: 'ಮೊದಲು ಎಲ್ಲ ಭಾಗಗಳು ಸಮನಾಗಿವೆಯೇ ನೋಡಿ, ಕೆಳಗೆ ಒಟ್ಟು ಭಾಗ ಮತ್ತು ಮೇಲೆ ಆಯ್ದ ಭಾಗ ಬರೆಯಿರಿ.',
         studentEn: 'That makes sense, Teacher! In 3/4, 4 means the whole cake was cut into four equal quarters, and 3 are on our plate!',
         studentKn: 'ಅರ್ಥವಾಯಿತು ಟೀಚರ್! 3/4 ಅಂದರೆ 4 ಸಮ ಭಾಗಗಳಲ್ಲಿ 3 ಭಾಗಗಳನ್ನು ತೆಗೆದುಕೊಂಡಿದ್ದೇವೆ!',
-        exampleEn: 'Half an hour (1/2) on a round clock splits 60 minutes evenly into 30 equal minutes.',
-        exampleKn: 'ಗಡಿಯಾರದಲ್ಲಿ ಅರ್ಧ ಗಂಟೆ ಅಂದರೆ 60 ನಿಮಿಷಗಳ 1/2 ಭಾಗವಾದ 30 ನಿಮಿಷಗಳು.',
+        exampleEn: 'Example 1: Half an hour (1/2) on a round clock splits 60 minutes evenly into 30 equal minutes per side.',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಗಡಿಯಾರದಲ್ಲಿ ಅರ್ಧ ಗಂಟೆ ಅಂದರೆ 60 ನಿಮಿಷಗಳ 1/2 ಭಾಗವಾದ 30 ನಿಮಿಷಗಳು.',
+        secondExampleEn: 'Example 2: Cutting an apple into 4 identical wedges and eating 1 wedge means you ate 1/4 while 3/4 remains on the plate.',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ಸೇಬನ್ನು 4 ಸಮ ಭಾಗ ಮಾಡಿ 1 ತುಂಡು ತಿಂದರೆ 1/4 ತಿಂದು 3/4 ಉಳಿದಿರುತ್ತದೆ.',
         quizQuestion: 'In the fraction 5/8, what does the denominator 8 tell you?',
         quizOptions: ['Total equal parts in one whole', 'Five extra pizzas', 'Eight minus five', 'Color of the plate'],
         quizAnswer: 'Total equal parts in one whole',
@@ -292,12 +393,18 @@ const DOMAIN_CURRICULUM_BANK: DomainKnowledge[] = [
       {
         title: 'Equivalent Fractions & Real Sharing',
         keyword: 'EQUIVALENT',
+        definitionEn: 'Definition: Equivalent Fractions are fractions with different top and bottom numbers that represent the exact same amount of a whole.',
+        definitionKn: 'ವ್ಯಾಖ್ಯಾನ: ಸಮಾನ ಭಿನ್ನರಾಶಿಗಳು ಎಂದರೆ ಬೇರೆ ಬೇರೆ ಸಂಖ್ಯೆಗಳನ್ನು ಹೊಂದಿದ್ದರೂ ಒಂದೇ ಪ್ರಮಾಣವನ್ನು ತೋರಿಸುವ ಭಿನ್ನರಾಶಿಗಳು.',
         teacherEn: 'Watch the chalkboard! Half a chocolate bar equals two quarters (1/2 = 2/4) because both cover the exact same total amount.',
         teacherKn: 'ಬೋರ್ಡ್ ನೋಡಿ! 1/2 ಮತ್ತು 2/4 ಒಂದೇ ಪ್ರಮಾಣವನ್ನು ತೋರಿಸುವ ಸಮಾನ ಭಿನ್ನರಾಶಿಗಳಾಗಿವೆ.',
+        howItWorksEn: 'Whenever you multiply or divide both numerator and denominator by the same nonzero number, the pieces resize while the total amount stays identical.',
+        howItWorksKn: 'ಅಂಶ ಮತ್ತು ಛೇದ ಎರಡನ್ನೂ ಒಂದೇ ಸಂಖ್ಯೆಯಿಂದ ಗುಣಿಸಿದಾಗ ಅಥವಾ ಭಾಗಿಸಿದಾಗ ಮೌಲ್ಯ ಬದಲಾಗುವುದಿಲ್ಲ.',
         studentEn: 'Whoa Teacher! Even though the cuts got smaller, multiplying top and bottom by the same number keeps the value equal!',
         studentKn: 'ವಾಹ್ ಟೀಚರ್! ಅಂಶ ಮತ್ತು ಛೇದವನ್ನು ಒಂದೇ ಸಂಖ್ಯೆಯಿಂದ ಗುಣಿಸಿದಾಗ ಮೌಲ್ಯ ಸಮಾನವಾಗಿರುತ್ತದೆ!',
-        exampleEn: 'Splitting a 1/2 cup measuring scoop into two 1/4 scoops gives the exact same milk amount for kheer!',
-        exampleKn: 'ಒಂದು 1/2 ಕಪ್ ಅಥವಾ ಎರಡು 1/4 ಕಪ್ ಹಾಲು ಅಳತೆಯಲ್ಲಿ ಒಂದೇ ಪ್ರಮಾಣವಾಗಿರುತ್ತದೆ.',
+        exampleEn: 'Example 1: Splitting a 1/2 cup measuring scoop into two 1/4 scoops gives the exact same milk amount for kheer!',
+        exampleKn: 'ಉದಾಹರಣೆ 1: ಒಂದು 1/2 ಕಪ್ ಅಥವಾ ಎರಡು 1/4 ಕಪ್ ಹಾಲು ಅಳತೆಯಲ್ಲಿ ಒಂದೇ ಪ್ರಮಾಣವಾಗಿರುತ್ತದೆ.',
+        secondExampleEn: 'Example 2: Folding a ribbon once shows 1/2, and folding it into 6 equal strips with 3 shaded gives 3/6—the exact same length!',
+        secondExampleKn: 'ಉದಾಹರಣೆ 2: ರಿಬ್ಬನ್‌ನ 1/2 ಭಾಗ ಮತ್ತು 3/6 ಭಾಗ ಉದ್ದದಲ್ಲಿ ಸಂಪೂರ್ಣ ಸಮನಾಗಿರುತ್ತದೆ.',
         quizQuestion: 'Which fraction is equivalent in value to 1/2?',
         quizOptions: ['3/6', '2/5', '1/3', '4/9'],
         quizAnswer: '3/6',
@@ -378,18 +485,27 @@ function buildModuleForSubTopic(
     return {
       title: cleanSub,
       keyword: kw,
+      definitionEn: adaptSentenceForAge(
+        `Definition: ${cleanSub} is an essential core idea inside ${cleanMain} that explains what happens and why it works step by step.`,
+        ageGroup
+      ),
+      definitionKn: `ವ್ಯಾಖ್ಯಾನ: ${cleanMain} ಅಧ್ಯಾಯದಲ್ಲಿ "${cleanSub}" ಒಂದು ಮುಖ್ಯ ಪರಿಕಲ್ಪನೆಯಾಗಿದ್ದು, ಅದು ಹೇಗೆ ಮತ್ತು ಏಕೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂಬುದನ್ನು ವಿವರಿಸುತ್ತದೆ.`,
       teacherEn: adaptSentenceForAge(
         `Now let us focus on ${cleanSub} inside ${cleanMain}. ${matchedMod.teacherEn}`,
         ageGroup
       ),
       teacherKn: `${cleanMain} ಪಾಠದಲ್ಲಿ ಈಗ "${cleanSub}" ಬಗ್ಗೆ ನೋಡೋಣ. ${matchedMod.teacherKn}`,
+      howItWorksEn: adaptSentenceForAge(matchedMod.howItWorksEn, ageGroup),
+      howItWorksKn: matchedMod.howItWorksKn,
       studentEn: adaptSentenceForAge(
-        `Teacher, how does ${cleanSub} connect with what you just showed on the chalkboard?`,
+        `Teacher, how does ${cleanSub} connect step by step with what you just defined on the chalkboard?`,
         ageGroup
       ),
-      studentKn: `ಟೀಚರ್, "${cleanSub}" ನಮ್ಮ ಪಾಠದ ಮುಖ್ಯ ವಿಷಯಕ್ಕೆ ಹೇಗೆ ಸಂಬಂಧಿಸಿದೆ?`,
-      exampleEn: `Focusing on ${cleanSub}: ${matchedMod.exampleEn}`,
-      exampleKn: `${cleanSub} ಉದಾಹರಣೆ: ${matchedMod.exampleKn}`,
+      studentKn: `ಟೀಚರ್, "${cleanSub}" ಹಂತ ಹಂತವಾಗಿ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂಬುದನ್ನು ವಿವರಿಸುತ್ತೀರಾ?`,
+      exampleEn: `Example 1 for ${cleanSub}: ${matchedMod.exampleEn}`,
+      exampleKn: `${cleanSub} ಉದಾಹರಣೆ 1: ${matchedMod.exampleKn}`,
+      secondExampleEn: `Example 2 for ${cleanSub}: ${matchedMod.secondExampleEn}`,
+      secondExampleKn: `${cleanSub} ಉದಾಹರಣೆ 2: ${matchedMod.secondExampleKn}`,
       quizQuestion: `In our lesson on ${cleanMain}, why is ${cleanSub} such an essential part?`,
       quizOptions: [
         `It explains a key building block of ${cleanSub}`,
@@ -412,21 +528,36 @@ function buildModuleForSubTopic(
   return {
     title: cleanSub,
     keyword: kw,
+    definitionEn: adaptSentenceForAge(
+      `Definition: "${cleanSub}" is a fundamental building block of ${cleanMain} that defines how one stage transforms or supports the next step reliably.`,
+      ageGroup
+    ),
+    definitionKn: `ವ್ಯಾಖ್ಯಾನ: "${cleanSub}" ಎಂಬುದು ${cleanMain} ಪಾಠದಲ್ಲಿ ಮುಂದಿನ ಹಂತವನ್ನು ಬೆಂಬಲಿಸುವ ಮುಖ್ಯ ಪರಿಕಲ್ಪನೆಯಾಗಿದೆ.`,
     teacherEn: adaptSentenceForAge(
-      `Look closely at the green board! Under ${cleanMain}, the sub-topic "${cleanSub}" shows the cause-and-effect rule that drives how this part works step by step.`,
+      `Look closely at the green board! Under ${cleanMain}, the sub-topic "${cleanSub}" shows the clear cause-and-effect rule that drives how this concept works step by step.`,
       ageGroup
     ),
     teacherKn: `${cleanMain} ಅಧ್ಯಾಯದಲ್ಲಿ "${cleanSub}" ಎಂಬ ಉಪವಿಷಯವು ಇದು ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂಬ ಮುಖ್ಯ ನಿಯಮವನ್ನು ತೋರಿಸುತ್ತದೆ.`,
+    howItWorksEn: adaptSentenceForAge(
+      `Step by step: first observe the starting inputs in "${cleanSub}", trace the key rule connecting them, and see how that produces a predictable real-world result.`,
+      ageGroup
+    ),
+    howItWorksKn: `ಹಂತ ಹಂತವಾಗಿ "${cleanSub}" ನ ಆರಂಭಿಕ ಅಂಶಗಳು ಮತ್ತು ನಿಯಮವನ್ನು ಗಮನಿಸಿದರೆ ನಿಖರ ಫಲಿತಾಂಶ ಕಾಣುತ್ತದೆ.`,
     studentEn: adaptSentenceForAge(
-      `Teacher, that visual breakdown makes ${cleanSub} click! Where do we spot ${cleanSub} outside our classroom?`,
+      `Teacher, that clear definition and breakdown make ${cleanSub} click! Can you walk through everyday examples of ${cleanSub}?`,
       ageGroup
     ),
-    studentKn: `ಟೀಚರ್, ಈ ಚಿತ್ರದ ವಿವರಣೆಯಿಂದ ${cleanSub} ಸುಲಭವಾಗಿ ಅರ್ಥವಾಯಿತು! ನಿಜ ಜೀವನದಲ್ಲಿ ಇದನ್ನು ಎಲ್ಲಿ ನೋಡಬಹುದು?`,
+    studentKn: `ಟೀಚರ್, ಈ ವ್ಯಾಖ್ಯಾನದಿಂದ ${cleanSub} ಸುಲಭವಾಗಿ ಅರ್ಥವಾಯಿತು! ಇದಕ್ಕೆ ಕೆಲವು ನಿಜ ಜೀವನದ ಉದಾಹರಣೆಗಳನ್ನು ತೋರಿಸುತ್ತೀರಾ?`,
     exampleEn: adaptSentenceForAge(
-      `Think about everyday life around home and school: whenever we observe ${cleanSub}, we can trace how ${cleanMain} turns a small trigger into a clear visible result.`,
+      `Example 1 (Everyday Home & School): Whenever we observe ${cleanSub} around us, we can trace how a small starting condition leads directly to a clear visible outcome inside ${cleanMain}.`,
       ageGroup
     ),
-    exampleKn: `ಮನೆ ಮತ್ತು ಶಾಲೆಯ ಸುತ್ತಮುತ್ತ ${cleanSub} ಹೇಗೆ ${cleanMain} ಗೆ ಸಹಾಯ ಮಾಡುತ್ತದೆ ಎಂಬುದನ್ನು ನೋಡಬಹುದು.`,
+    exampleKn: `ಉದಾಹರಣೆ 1: ಮನೆ ಮತ್ತು ಶಾಲೆಯ ಸುತ್ತಮುತ್ತ ${cleanSub} ಹೇಗೆ ${cleanMain} ಗೆ ಸಹಾಯ ಮಾಡುತ್ತದೆ ಎಂಬುದನ್ನು ನೋಡಬಹುದು.`,
+    secondExampleEn: adaptSentenceForAge(
+      `Example 2 (Science & Practical Observation): If we change one part of ${cleanSub} and observe carefully, the final outcome changes proportionally—proving the exact rule of ${cleanMain}!`,
+      ageGroup
+    ),
+    secondExampleKn: `ಉದಾಹರಣೆ 2: ${cleanSub} ನಲ್ಲಿ ಒಂದು ಅಂಶ ಬದಲಿಸಿದಾಗ ಫಲಿತಾಂಶ ಹೇಗೆ ಬದಲಾಗುತ್ತದೆ ಎಂಬುದನ್ನು ಗಮನಿಸುವುದರಿಂದ ${cleanMain} ನಿಯಮ ದೃಢವಾಗುತ್ತದೆ.`,
     quizQuestion: `When studying "${cleanSub}" inside "${cleanMain}", what should we notice first?`,
     quizOptions: [
       `How ${cleanSub} causes a clear step-by-step result`,
@@ -479,54 +610,6 @@ function normalizeQuestionFingerprint(text: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function buildInteractiveCheckBlueprint(params: {
-  titlePrefix: string;
-  subTopic: string;
-  check: ResearchedCheckItem;
-  studentShort: string;
-  camera?: string;
-}): RawSceneBlueprint {
-  const isBlank = params.check.type === 'fill_blank' || params.check.question.includes('_____');
-  const opts = params.check.options?.slice(0, 4) || [];
-  const optText =
-    !isBlank && opts.length >= 2
-      ? ` ${opts.map((o, i) => `${String.fromCharCode(65 + i)}) ${o}`).join(', ')}?`
-      : '';
-
-  return {
-    sectionType: 'Interactive Question',
-    title: `${params.titlePrefix}: ${params.subTopic}`,
-    keyword: isBlank ? 'FILL BLANK' : 'QUIZ · QUESTION',
-    emotion: 'Playful Questioning',
-    camera: params.camera || 'Direct classroom eye-level shot',
-    action: `Teacher presenting ${isBlank ? 'Fill-in-the-Blank' : 'Quiz'} on Smartboard, Student thinking, then immediate Answer Reveal`,
-    turns: [
-      {
-        speaker: 'primary',
-        textEn: isBlank
-          ? `Quick Fill in the Blank! ${params.check.question} Think carefully, ${params.studentShort}!`
-          : `Quick Quiz Check! ${params.check.question}${optText}`,
-        textKn: isBlank
-          ? `ಖಾಲಿ ಜಾಗ ತುಂಬಿರಿ! ${params.check.question} ಸರಿಯಾಗಿ ಯೋಚಿಸಿ ${params.studentShort}!`
-          : `ರಸಪ್ರಶ್ನೆ ಸಮಯ! ${params.check.question}`,
-        keyword: isBlank ? 'FILL BLANK' : 'QUIZ · QUESTION',
-      },
-      {
-        speaker: 'secondary',
-        textEn: `Hmm Teacher, let me pause and recall what we just learned about ${params.subTopic}... I think I have it!`,
-        textKn: `ಹ್ಮ್ ಟೀಚರ್, ${params.subTopic} ಬಗ್ಗೆ ನಾವು ಕಲಿತಿದ್ದನ್ನು ನೆನಪಿಸಿಕೊಳ್ಳುತ್ತೇನೆ... ನನಗೆ ಉತ್ತರ ಗೊತ್ತಿದೆ!`,
-        keyword: 'THINK TIME',
-      },
-      {
-        speaker: 'primary',
-        textEn: `Correct! The answer is "${params.check.answer}". ${params.check.explanation}`,
-        textKn: `ಸರಿಯಾದ ಉತ್ತರ: "${params.check.answer}"! ${params.check.explanation}`,
-        keyword: `ANSWER: ${params.check.answer.slice(0, 30)}`,
-      },
-    ],
-  };
 }
 
 interface RawSceneBlueprint {
@@ -643,115 +726,94 @@ export function generateScenePlan(params: {
     });
   }
 
-  // 2. Opening Topic & Sub-Topics Overview Explanation BEFORE Deep Concept Scenes
+  // 2. Opening Main Topic Definition & Lesson Roadmap (NO direct quiz interruptions inside the video)
+  const topicDefEn =
+    researched?.topicDefinitionEn?.trim() ||
+    domain?.topicDefinitionEn ||
+    `Definition: "${mainTopic}" is an important concept that explains how ${effectiveSubs.join(', ')} work together step by step with clear everyday rules and examples.`;
+  const topicDefKn =
+    researched?.topicDefinitionKn?.trim() ||
+    domain?.topicDefinitionKn ||
+    `ವ್ಯಾಖ್ಯಾನ: "${mainTopic}" ಎಂದರೆ ${effectiveSubs.join(', ')} ಹಂತ ಹಂತವಾಗಿ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ ಎಂಬುದನ್ನು ವಿವರಿಸುವ ಮುಖ್ಯ ಪಾಠವಾಗಿದೆ.`;
+
   const fallbackOverviewEn =
     domain?.introSummary
-      ? `${domain.introSummary} In this lesson on "${mainTopic}", we will clearly explain ${effectiveSubs.join(', ')}.`
-      : `Welcome ${studentShort}! Today we are learning "${mainTopic}". It explains how ${effectiveSubs.join(', ')} work together step by step with clear everyday examples.`;
-  const overviewEn = researched?.overviewExplanationEn?.trim() || fallbackOverviewEn;
+      ? `${topicDefEn} ${domain.introSummary} Together we will explore ${effectiveSubs.join(', ')} with clear definitions, step-by-step explanations, and multiple real-life examples.`
+      : `${topicDefEn} Welcome ${studentShort}! In this lesson, we will master ${effectiveSubs.join(', ')} through step-by-step explanations, everyday examples, key terms, and real-world applications.`;
+  const overviewEn = researched?.overviewExplanationEn?.trim()
+    ? `${topicDefEn} ${researched.overviewExplanationEn.trim()}`
+    : fallbackOverviewEn;
   const overviewKn =
-    researched?.overviewExplanationKn?.trim() ||
-    `ಸ್ವಾಗತ ${studentShort}! ಇಂದು ನಾವು "${mainTopic}" ಹಾಗೂ ಅದರ ಮುಖ್ಯ ಉಪವಿಷಯಗಳಾದ ${effectiveSubs.join(', ')} ಕುರಿತು ವಿವರವಾಗಿ ಕಲಿಯೋಣ.`;
+    researched?.overviewExplanationKn?.trim()
+      ? `${topicDefKn} ${researched.overviewExplanationKn.trim()}`
+      : `${topicDefKn} ಸ್ವಾಗತ ${studentShort}! ಇಂದು ನಾವು ${effectiveSubs.join(', ')} ಕುರಿತು ವ್ಯಾಖ್ಯಾನ ಮತ್ತು ಹಲವು ಉದಾಹರಣೆಗಳೊಂದಿಗೆ ಕಲಿಯೋಣ.`;
   const overviewStudentEn =
     researched?.overviewStudentReactionEn?.trim() ||
-    `${teacherShort} Teacher! Having the big picture of "${mainTopic}" and its sub-topics (${effectiveSubs.slice(0, 3).join(', ')}) makes me excited for a quick warm-up check!`;
+    `${teacherShort} Teacher! That clear definition of "${mainTopic}" makes the whole roadmap exciting—let us explore the definitions, rules, and examples for each sub-topic!`;
   const overviewStudentKn =
     researched?.overviewStudentReactionKn?.trim() ||
-    `${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ಸಂಪೂರ್ಣ ಪರಿಚಯ ಈಗ ಸ್ಪಷ್ಟವಾಗಿದೆ. ಚಿಕ್ಕ ಪ್ರಶ್ನೆಗಳಿಗೆ ನಾನು ಸಿದ್ಧ!`;
+    `${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ವ್ಯಾಖ್ಯಾನ ತುಂಬಾ ಸ್ಪಷ್ಟವಾಗಿದೆ—ಪ್ರತಿಯೊಂದು ಉಪವಿಷಯದ ವಿವರಣೆ ಮತ್ತು ಉದಾಹರಣೆಗಳನ್ನು ನೋಡೋಣ!`;
 
   blueprints.push({
     sectionType: 'Hook',
-    title: `Topic Overview: ${mainTopic}`,
-    keyword: 'TOPIC INTRO',
+    title: `Definition & Roadmap: ${mainTopic}`,
+    keyword: 'DEFINITION',
     emotion: 'Warm & Encouraging',
     camera: 'Balanced studio wide-to-medium push-in',
-    action: `Teacher ${teacherShort} explaining the Main Topic "${mainTopic}" and Sub-Topics before deep dive`,
+    action: `Teacher ${teacherShort} introducing the clear Definition and Lesson Roadmap of "${mainTopic}" with Student ${studentShort}`,
     turns: [
       {
         speaker: 'primary',
         textEn: adaptSentenceForAge(overviewEn, params.ageGroup),
         textKn: overviewKn,
-        keyword: 'TOPIC INTRO',
+        keyword: 'DEFINITION',
       },
       {
         speaker: 'secondary',
         textEn: adaptSentenceForAge(overviewStudentEn, params.ageGroup),
         textKn: overviewStudentKn,
-        keyword: 'OVERVIEW',
+        keyword: 'ROADMAP',
       },
     ],
   });
 
-  // 3. 1 to 2 Intro Warm-Up Quiz / Fill-in-the-Blank Checks based on the Opening Explanation
-  const introChecks: ResearchedCheckItem[] =
-    researched?.introWarmupChecks?.length
-      ? researched.introWarmupChecks.slice(0, 2)
-      : [
-          {
-            type: 'mcq',
-            question: `Based on our introduction, which sub-topics are part of "${mainTopic}" today?`,
-            options: [
-              effectiveSubs.slice(0, 2).join(' & '),
-              'Unrelated outer space rocks',
-              'Random calendar dates',
-              'Silent movie subtitles',
-            ],
-            answer: effectiveSubs.slice(0, 2).join(' & '),
-            explanation: `We just introduced ${effectiveSubs.join(', ')} as the core pillars of "${mainTopic}".`,
-          },
-          {
-            type: 'fill_blank',
-            question: `Our chapter "${mainTopic}" connects ${effectiveSubs[0]} step by step using _____ examples.`,
-            answer: 'real-world',
-            explanation: `Every lesson connects "${mainTopic}" to real-world observations before solving practice problems.`,
-          },
-        ];
-
-  introChecks.forEach((chk, idx) => {
-    blueprints.push(
-      buildInteractiveCheckBlueprint({
-        titlePrefix: idx === 0 ? 'Intro Warm-Up Quiz' : 'Intro Fill in the Blank',
-        subTopic: mainTopic,
-        check: chk,
-        studentShort,
-      })
-    );
-  });
-
-  // 4. Deep Sub-Topic Explanations + 2 to 3 In-Between Quiz & Fill-in-the-Blank Checkpoints
+  // 3. Per Sub-Topic Deep Conceptual Lessons: (A) Definition & How It Works + (B) Multiple Worked & Real-World Examples
   const researchedSubs = researched?.subTopicLessons || [];
-  let inBetweenChecksAdded = 0;
-  const maxInBetweenChecks = Math.min(3, Math.max(2, modules.length));
 
   for (let idx = 0; idx < modules.length; idx++) {
     const mod = modules[idx];
     const rSub = researchedSubs[idx];
     const matchingDoc = docSections[idx];
-    const docSnippet = matchingDoc ? summarizeDocSentence(matchingDoc.content, 165) : '';
+    const docSnippet = matchingDoc ? summarizeDocSentence(matchingDoc.content, 175) : '';
 
     const subTitle = rSub?.subTopic || mod.title;
-    const subKeyword = rSub?.keyword || mod.keyword;
+    const subKeyword = cleanKeywordToken(rSub?.keyword || mod.keyword, `CONCEPT${idx + 1}`);
+    const defEn = rSub?.definitionEn?.trim() || mod.definitionEn;
+    const defKn = rSub?.definitionKn?.trim() || mod.definitionKn;
     const teacherExplEn =
-      rSub?.teacherExplanationEn ||
-      (docSnippet ? `Now look at ${subTitle}: ${docSnippet}` : mod.teacherEn);
+      rSub?.teacherExplanationEn?.trim() ||
+      (docSnippet ? `Now let us unpack ${subTitle}: ${docSnippet}` : mod.teacherEn);
     const teacherExplKn =
-      rSub?.teacherExplanationKn || (docSnippet ? `${subTitle}: ${docSnippet}` : mod.teacherKn);
-    const studentRespEn = rSub?.studentResponseEn || mod.studentEn;
-    const studentRespKn = rSub?.studentResponseKn || mod.studentKn;
+      rSub?.teacherExplanationKn?.trim() || (docSnippet ? `${subTitle}: ${docSnippet}` : mod.teacherKn);
+    const howItWorksEn = rSub?.howItWorksEn?.trim() || mod.howItWorksEn;
+    const howItWorksKn = rSub?.howItWorksKn?.trim() || mod.howItWorksKn;
+    const studentRespEn = rSub?.studentResponseEn?.trim() || mod.studentEn;
+    const studentRespKn = rSub?.studentResponseKn?.trim() || mod.studentKn;
 
+    // Scene A: Clear Definition + Step-by-Step Mechanism & Key Rule
     blueprints.push({
       sectionType: idx === 0 ? 'Introduction' : 'Main Concept',
-      title: `${idx + 1}. ${subTitle}`,
-      keyword: subKeyword,
+      title: `${idx + 1}. Definition & Explanation: ${subTitle}`,
+      keyword: `DEF · ${subKeyword}`,
       emotion: 'Focused & Encouraging',
       camera: idx % 2 === 0 ? 'Balanced 3/4 classroom medium shot' : 'Slow lateral pan across green board',
-      action: `Teacher ${teacherShort} explaining sub-topic "${subTitle}" with grounded facts while Student ${studentShort} interacts`,
+      action: `Teacher ${teacherShort} teaching the Definition and step-by-step explanation of "${subTitle}" on the Smartboard while Student ${studentShort} asks a clarifying question`,
       turns: [
         {
           speaker: 'primary',
-          textEn: adaptSentenceForAge(teacherExplEn, params.ageGroup),
-          textKn: teacherExplKn,
-          keyword: subKeyword,
+          textEn: adaptSentenceForAge(`${defEn} ${teacherExplEn}`, params.ageGroup),
+          textKn: `${defKn} ${teacherExplKn}`,
+          keyword: `DEF · ${subKeyword}`,
         },
         {
           speaker: 'secondary',
@@ -759,96 +821,156 @@ export function generateScenePlan(params: {
           textKn: studentRespKn,
           keyword: 'STUDENT ASK',
         },
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(howItWorksEn, params.ageGroup),
+          textKn: howItWorksKn,
+          keyword: 'HOW IT WORKS',
+        },
       ],
     });
 
-    // Place 2–3 in-between Quiz / Fill-in-the-Blank checkpoints after explained sub-topics
-    const remainingSubs = modules.length - 1 - idx;
-    const neededLater = maxInBetweenChecks - inBetweenChecksAdded;
-    const shouldInsertCheck =
-      inBetweenChecksAdded < maxInBetweenChecks &&
-      (idx === 0 || idx === modules.length - 1 || remainingSubs < neededLater || idx % 2 === 1);
+    // Scene B: Multiple Worked & Real-World Examples for This Sub-Topic (Example 1 + Example 2)
+    const ex1En =
+      rSub?.realWorldExampleEn?.trim() ||
+      (docSnippet ? `Example 1 for ${subTitle}: ${mod.exampleEn}` : mod.exampleEn);
+    const ex1Kn = rSub?.realWorldExampleKn?.trim() || mod.exampleKn;
+    const ex2En = rSub?.secondExampleEn?.trim() || mod.secondExampleEn;
+    const ex2Kn = rSub?.secondExampleKn?.trim() || mod.secondExampleKn;
 
-    if (shouldInsertCheck) {
-      inBetweenChecksAdded += 1;
-      const defaultCheck: ResearchedCheckItem =
-        inBetweenChecksAdded % 2 === 0
-          ? {
-              type: 'fill_blank',
-              question: mod.blankPrompt,
-              answer: mod.blankAnswer,
-              explanation: mod.blankExplanation,
-            }
-          : {
-              type: 'mcq',
-              question: mod.quizQuestion,
-              options: mod.quizOptions,
-              answer: mod.quizAnswer,
-              explanation: mod.quizExplanation,
-            };
-      const chosenCheck = rSub?.inVideoCheck || defaultCheck;
-      blueprints.push(
-        buildInteractiveCheckBlueprint({
-          titlePrefix: chosenCheck.type === 'fill_blank' ? 'Fill in the Blank' : 'In-Lesson Quiz',
-          subTopic: subTitle,
-          check: chosenCheck,
-          studentShort,
-        })
-      );
-    }
+    blueprints.push({
+      sectionType: 'Real-World Example',
+      title: `Examples in Action: ${subTitle}`,
+      keyword: `EXAMPLE · ${subKeyword}`,
+      emotion: 'Delighted Discovery',
+      camera: idx % 2 === 0 ? 'Wide collaborative discovery view' : 'Warm classroom two-shot close-in',
+      action: `Teacher ${teacherShort} and Student ${studentShort} walking through multiple real-life worked examples of "${subTitle}"`,
+      turns: [
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(ex1En, params.ageGroup),
+          textKn: ex1Kn,
+          keyword: 'EXAMPLE 1',
+        },
+        {
+          speaker: 'secondary',
+          textEn: adaptSentenceForAge(
+            `Aha ${teacherShort} Teacher! I can picture ${subTitle} clearly in everyday life now! Is there another example so I never forget it?`,
+            params.ageGroup
+          ),
+          textKn: `ಆಹಾ ${teacherShort} ಟೀಚರ್! ಈ ಉದಾಹರಣೆ ತುಂಬಾ ಚೆನ್ನಾಗಿದೆ! ಇನ್ನೂ ಒಂದು ಉದಾಹರಣೆ ಹೇಳುತ್ತೀರಾ?`,
+          keyword: 'REAL LIFE',
+        },
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(ex2En, params.ageGroup),
+          textKn: ex2Kn,
+          keyword: 'EXAMPLE 2',
+        },
+      ],
+    });
   }
 
-  // Ensure at least 2 in-between Quiz / Fill-in-the-Blank checks even when only 1 sub-topic was provided
-  const primaryResearched = researchedSubs[0];
-  const primaryMod = modules[0];
+  // 4. Extra Rich Content: Key Vocabulary Terms & Easy Memory Tip
+  const extras = buildStudyExtras(mainTopic, modules, params.ageGroup);
+  const vocabItems = (researched?.vocabulary?.length ? researched.vocabulary : extras.vocabulary).slice(0, 4);
+  const vocabBoardSummary = vocabItems
+    .map((v) => `${v.term}: ${v.meaning}`)
+    .slice(0, 3)
+    .join(' | ');
+  const memoryTipEn =
+    researched?.memoryTipEn?.trim() ||
+    domain?.memoryTipEn ||
+    `Memory Trick: Remember each stage of "${mainTopic}" in order—Definition -> How It Works -> Real-World Examples!`;
+  const memoryTipKn =
+    researched?.memoryTipKn?.trim() ||
+    domain?.memoryTipKn ||
+    `ನೆನಪಿನ ಸೂತ್ರ: ವ್ಯಾಖ್ಯಾನ -> ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ -> ನಿಜ ಜೀವನದ ಉದಾಹರಣೆಗಳು!`;
+
   blueprints.push({
-    sectionType: 'Real-World Example',
-    title: `Real-World Action: ${mainTopic}`,
-    keyword: 'REAL WORLD',
-    emotion: 'Delighted Discovery',
-    camera: 'Wide collaborative discovery view',
-    action: 'Demonstrating how the researched chapter concepts appear in everyday life',
+    sectionType: 'Main Concept',
+    title: `Key Terms & Memory Tip: ${mainTopic}`,
+    keyword: 'KEY TERMS',
+    emotion: 'Thoughtful & Clear',
+    camera: 'Medium Smartboard highlight shot',
+    action: `Teacher ${teacherShort} highlighting essential key terms, meanings, and a smart memory trick for "${mainTopic}"`,
     turns: [
       {
         speaker: 'primary',
         textEn: adaptSentenceForAge(
-          primaryResearched?.realWorldExampleEn || primaryMod.exampleEn,
+          `Before wrapping up, look at our Key Terms on the Smartboard: ${vocabBoardSummary}.`,
           params.ageGroup
         ),
-        textKn: primaryResearched?.realWorldExampleKn || primaryMod.exampleKn,
-        keyword: 'REAL WORLD',
+        textKn: `ಈಗ ನಮ್ಮ ಸ್ಮಾರ್ಟ್‌ಬೋರ್ಡ್‌ನಲ್ಲಿರುವ ಮುಖ್ಯ ಪದಗಳನ್ನು ನೋಡೋಣ: ${vocabItems.map((v) => v.term).join(', ')}.`,
+        keyword: 'KEY TERMS',
       },
       {
         speaker: 'secondary',
-        textEn: `Now whenever I see "${mainTopic}" around me, I can clearly explain ${effectiveSubs.slice(0, 2).join(' and ')} to my friends!`,
-        textKn: `ಈಗ ನನ್ನ ಸುತ್ತಮುತ್ತ "${mainTopic}" ನೋಡಿದಾಗೆಲ್ಲಾ ನನ್ನ ಸ್ನೇಹಿತರಿಗೆ ವಿವರಿಸಬಲ್ಲೆ!`,
-        keyword: 'AHA MOMENT',
+        textEn: adaptSentenceForAge(
+          `Seeing all these vocabulary definitions together really helps, ${teacherShort} Teacher! Do you have an easy memory trick to recall them fast?`,
+          params.ageGroup
+        ),
+        textKn: `ಈ ಪದಗಳ ಅರ್ಥವನ್ನು ಒಟ್ಟಿಗೆ ನೋಡಿದಾಗ ಸುಲಭವಾಗುತ್ತದೆ ಟೀಚರ್! ನೆನಪಿಡಲು ಸುಲಭ ತಂತ್ರ ಹೇಳುತ್ತೀರಾ?`,
+        keyword: 'MEMORY ASK',
+      },
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(memoryTipEn, params.ageGroup),
+        textKn: memoryTipKn,
+        keyword: 'MEMORY TIP',
       },
     ],
   });
 
-  if (inBetweenChecksAdded < 2) {
-    const checkMod = modules[modules.length - 1];
-    blueprints.push(
-      buildInteractiveCheckBlueprint({
-        titlePrefix: 'Fill in the Blank',
-        subTopic: checkMod.title,
-        check: {
-          type: 'fill_blank',
-          question: checkMod.blankPrompt,
-          answer: checkMod.blankAnswer,
-          explanation: checkMod.blankExplanation,
-        },
-        studentShort,
-      })
-    );
-  }
+  // 5. Real-World Applications, Amazing Fun Fact & Hands-On Observation Activity
+  const applicationsEn =
+    researched?.applicationsEn?.trim() ||
+    domain?.applicationsEn ||
+    `Beyond textbooks, "${mainTopic}" shapes everyday science, tools, nature, and problem-solving all around our community.`;
+  const applicationsKn =
+    researched?.applicationsKn?.trim() ||
+    domain?.applicationsKn ||
+    `ಪಠ್ಯಪುಸ್ತಕದ ಹೊರತಾಗಿಯೂ "${mainTopic}" ನಮ್ಮ ದೈನಂದಿನ ಜೀವನ, ವಿಜ್ಞಾನ ಮತ್ತು ಪರಿಸರದಲ್ಲಿ ಬಹಳ ಉಪಯುಕ್ತವಾಗಿದೆ.`;
+  const funFactEn = researched?.funFact?.trim() || extras.funFact;
+  const activityEn = researched?.activity?.trim() || extras.activity;
 
-  // 5. Complete End-of-Video Chapter Summary
+  blueprints.push({
+    sectionType: 'Real-World Example',
+    title: `Applications & Fun Facts: ${mainTopic}`,
+    keyword: 'APPLICATIONS',
+    emotion: 'Delighted Discovery',
+    camera: 'Warm studio celebration pan',
+    action: `Teacher ${teacherShort} and Student ${studentShort} sharing real-world applications, a fun discovery fact, and a hands-on observation idea`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(applicationsEn, params.ageGroup),
+        textKn: applicationsKn,
+        keyword: 'APPLICATIONS',
+      },
+      {
+        speaker: 'secondary',
+        textEn: adaptSentenceForAge(
+          `That is amazing, ${teacherShort} Teacher! Share one surprising fun fact and a try-it-at-home observation too!`,
+          params.ageGroup
+        ),
+        textKn: `ಅದ್ಭುತ ಟೀಚರ್! ಇದರ ಬಗ್ಗೆ ಒಂದು ಆಸಕ್ತಿದಾಯಕ ಸಂಗತಿ ಮತ್ತು ಮನೆಯಲ್ಲೇ ಮಾಡುವ ಚಟುವಟಿಕೆ ಹೇಳಿ!`,
+        keyword: 'FUN FACT',
+      },
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(`${funFactEn} ${activityEn}`, params.ageGroup),
+        textKn: `${funFactEn}`,
+        keyword: 'TRY IT OUT',
+      },
+    ],
+  });
+
+  // 6. Complete End-of-Video Chapter Summary
   const subSummaryList = effectiveSubs.slice(0, 5).join(', ');
   const summaryTextEn =
     researched?.lessonSummary?.trim() ||
-    `Let us summarize our chapter "${mainTopic}"! Today we explored ${subSummaryList} step by step with visual examples and interactive checks.`;
+    `Let us summarize our chapter "${mainTopic}"! Today we learned the full definition, explored ${subSummaryList} step by step, walked through multiple everyday examples, mastered key terms, and discovered real-world applications.`;
   blueprints.push({
     sectionType: 'Conclusion',
     title: `Complete Summary: ${mainTopic}`,
@@ -860,34 +982,34 @@ export function generateScenePlan(params: {
       {
         speaker: 'primary',
         textEn: adaptSentenceForAge(summaryTextEn, params.ageGroup),
-        textKn: `ಈಗ ನಮ್ಮ "${mainTopic}" ಪಾಠದ ಸಂಪೂರ್ಣ ಸಾರಾಂಶ ನೋಡೋಣ! ಇಂದು ನಾವು ${subSummaryList} ಕಲಿತಿದ್ದೇವೆ.`,
+        textKn: `ಈಗ ನಮ್ಮ "${mainTopic}" ಪಾಠದ ಸಂಪೂರ್ಣ ಸಾರಾಂಶ ನೋಡೋಣ! ಇಂದು ನಾವು ${subSummaryList} ವ್ಯಾಖ್ಯಾನ, ಉದಾಹರಣೆಗಳು ಮತ್ತು ಮುಖ್ಯ ಪದಗಳನ್ನು ಕಲಿತಿದ್ದೇವೆ.`,
         keyword: 'SUMMARY',
       },
       {
         speaker: 'secondary',
         textEn: adaptSentenceForAge(
-          `Thank you ${teacherShort} Teacher! Every sub-topic in "${mainTopic}" makes complete sense now!`,
+          `Thank you ${teacherShort} Teacher! With the definitions, multiple examples, memory tips, and applications, every part of "${mainTopic}" makes complete sense now!`,
           params.ageGroup
         ),
-        textKn: `ಧನ್ಯವಾದಗಳು ${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ಪ್ರತಿಯೊಂದು ಉಪವಿಷಯವೂ ಈಗ ಸ್ಪಷ್ಟವಾಗಿದೆ!`,
+        textKn: `ಧನ್ಯವಾದಗಳು ${teacherShort} ಟೀಚರ್! ವ್ಯಾಖ್ಯಾನ, ಉದಾಹರಣೆಗಳು ಮತ್ತು ನೆನಪಿನ ತಂತ್ರಗಳೊಂದಿಗೆ "${mainTopic}" ಪೂರ್ಣವಾಗಿ ಅರ್ಥವಾಗಿದೆ!`,
         keyword: 'MASTERED',
       },
     ],
   });
 
-  // 6. Ending Home Assignment Scene (20-40 DIFFERENT questions & answers saved in Admin Panel)
+  // 7. Ending Home Assignment Scene (20-40 Practice Questions & Answers saved in Admin Panel)
   blueprints.push({
     sectionType: 'Call to Action',
     title: `Home Assignment (${hwTargetCount} Questions)`,
     keyword: 'HOME ASSIGNMENT',
     emotion: 'Celebratory',
     camera: 'Clean centered studio sign-off',
-    action: `Displaying Home Assignment heading on Smartboard with ${hwTargetCount} fresh Q&A stored in Admin Panel`,
+    action: `Displaying Home Assignment heading on Smartboard with ${hwTargetCount} fresh practice Q&A stored in Admin Panel`,
     turns: [
       {
         speaker: 'primary',
-        textEn: `Time for your Home Assignment on "${mainTopic}"! We have prepared ${hwTargetCount} brand-new Quiz, Fill-in-the-Blank, and Q&A questions—every single one different from today’s video—saved with complete answers in the Admin Panel as Word & PDF!`,
-        textKn: `"${mainTopic}" ಪಾಠದ ಹೋಂ ಅಸೈನ್‌ಮೆಂಟ್ ಸಮಯ! ವೀಡಿಯೊದಲ್ಲಿ ಕೇಳಿದ ಪ್ರಶ್ನೆಗಳಿಗಿಂತ ಭಿನ್ನವಾದ ${hwTargetCount} ಹೊಸ ಪ್ರಶ್ನೋತ್ತರಗಳು ಉತ್ತರ ಸಹಿತ ಅಡ್ಮಿನ್ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ Word ಮತ್ತು PDF ರೂಪದಲ್ಲಿ ಲಭ್ಯವಿವೆ!`,
+        textEn: `Now that you know every definition and example in "${mainTopic}", check your Home Assignment! We have prepared ${hwTargetCount} brand-new Quiz, Fill-in-the-Blank, and Q&A practice questions with complete answers stored in the Admin Panel as Word & PDF—plus a fresh Study Deck (PPT & PDF)!`,
+        textKn: `"${mainTopic}" ಪಾಠದ ವ್ಯಾಖ್ಯಾನ ಮತ್ತು ಉದಾಹರಣೆಗಳನ್ನು ಕಲಿತ ನಂತರ ಈಗ ಹೋಂ ಅಸೈನ್‌ಮೆಂಟ್ ಸಮಯ! ${hwTargetCount} ಹೊಸ ಪ್ರಶ್ನೋತ್ತರಗಳು ಉತ್ತರ ಸಹಿತ ಅಡ್ಮಿನ್ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ Word ಮತ್ತು PDF ರೂಪದಲ್ಲಿ ಲಭ್ಯವಿವೆ!`,
         keyword: 'HOME ASSIGNMENT',
       },
       {
@@ -899,15 +1021,15 @@ export function generateScenePlan(params: {
     ],
   });
 
-  const avgSec = Math.max(4, Math.round(params.durationSec / blueprints.length));
+  const avgSec = Math.max(5, Math.round(params.durationSec / blueprints.length));
 
   return blueprints.map((bp, idx) => {
     const env = NATTON_ENVIRONMENTS[idx % NATTON_ENVIRONMENTS.length];
     const isLast = idx === blueprints.length - 1;
     const allocatedSec = isLast
-      ? Math.max(4, params.durationSec - avgSec * (blueprints.length - 1))
-      : bp.sectionType === 'Interactive Question'
-        ? Math.max(7, avgSec)
+      ? Math.max(5, params.durationSec - avgSec * (blueprints.length - 1))
+      : bp.sectionType === 'Real-World Example' || bp.sectionType === 'Main Concept'
+        ? Math.max(6, avgSec)
         : avgSec;
 
     const finalTurns = twoWay ? bp.turns : [bp.turns[0]];
@@ -1284,14 +1406,18 @@ export function generateChapterHomeworkPack(params: {
       ? researched.subTopicLessons.map((sub) => ({
           subTopic: sub.subTopic,
           keyPoint: sub.keyword,
-          teacherExplanation: sub.teacherExplanationEn,
-          realWorldExample: sub.realWorldExampleEn,
+          teacherExplanation: [sub.definitionEn, sub.teacherExplanationEn, sub.howItWorksEn]
+            .filter(Boolean)
+            .join(' '),
+          realWorldExample: [sub.realWorldExampleEn, sub.secondExampleEn]
+            .filter(Boolean)
+            .join(' '),
         }))
       : modules.map((mod) => ({
           subTopic: mod.title,
           keyPoint: mod.keyword,
-          teacherExplanation: mod.teacherEn,
-          realWorldExample: mod.exampleEn,
+          teacherExplanation: `${mod.definitionEn} ${mod.teacherEn} ${mod.howItWorksEn}`,
+          realWorldExample: `${mod.exampleEn} ${mod.secondExampleEn}`,
         }));
 
   const extras = buildStudyExtras(mainTopic, modules, params.ageGroup);
