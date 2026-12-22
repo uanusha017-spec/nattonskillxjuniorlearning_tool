@@ -37,7 +37,7 @@ export const CoursesAndTemplatesView: React.FC<Props> = ({
   const [title, setTitle] = useState('AI for Kids');
   const [ageGroup, setAgeGroup] = useState<AgeGroup>('7-9');
   const [language, setLanguage] = useState<VideoLanguage>('English + Kannada');
-  const [characterId, setCharacterId] = useState(characters[0]?.id || 'char-junior-mascot');
+  const [characterId, setCharacterId] = useState(characters[0]?.id || 'char-chiku-mascot');
   const [narratorVoice, setNarratorVoice] = useState<VoiceStyle>('Friendly Robot');
   const [lessonsText, setLessonsText] = useState(
     [
@@ -71,7 +71,7 @@ export const CoursesAndTemplatesView: React.FC<Props> = ({
       setTitle('My First AI Adventure');
       setLessonsText(
         [
-          'Episode 1: Meeting Junior Bot',
+          'Episode 1: Meeting Chiku Robot',
           'Episode 2: The Pattern Puzzle',
           'Episode 3: Helper Bots in the City',
           'Episode 4: Safe Smart Decisions',

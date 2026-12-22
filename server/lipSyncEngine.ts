@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getPoseMouthAnchor } from '../src/lib/mascotHelper.ts';
 import type {
   CharacterProfile,
   MouthAnchor,
@@ -17,27 +18,12 @@ fs.mkdirSync(VISEME_CACHE_DIR, { recursive: true });
 
 const ALL_VISEMES: VisemeState[] = ['smile', 'closed', 'mid_e', 'round_o', 'wide_ah'];
 
-function defaultMouthAnchorForCharacter(char: CharacterProfile): MouthAnchor {
-  if (char.mouthAnchor) return char.mouthAnchor;
-  if (char.roleType === 'Friendly AI Robot' || char.isMascot) {
-    return {
-      xRatio: 0.5,
-      yRatio: 0.332,
-      wRatio: 0.125,
-      hRatio: 0.062,
-      style: 'robot',
-      skinColor: '#071B46',
-      lipColor: '#3CF2FF',
-    };
-  }
+async function getPngDimensions(pngPath: string): Promise<{ width: number; height: number }> {
+  const { stdout } = await execFileAsync('identify', ['-format', '%w %h', pngPath]);
+  const parts = stdout.trim().split(/\s+/).map(Number);
   return {
-    xRatio: 0.503,
-    yRatio: 0.35,
-    wRatio: 0.11,
-    hRatio: 0.052,
-    style: 'human',
-    skinColor: '#D68D6D',
-    lipColor: '#B5574E',
+    width: Math.max(2, parts[0] || 200),
+    height: Math.max(2, parts[1] || 200),
   };
 }
 
@@ -88,7 +74,7 @@ async function renderMouthPatchPng(params: {
       );
     }
   } else {
-    // Human 3D cartoon mouth shapes
+    // Human cartoon mouth shapes
     if (viseme === 'closed') {
       drawArgs.push(
         '-fill', 'none', '-stroke', anchor.lipColor, '-strokewidth', '6',
@@ -131,17 +117,27 @@ async function renderMouthPatchPng(params: {
 export async function ensureCharacterVisemeSprites(params: {
   character: CharacterProfile;
   characterImagePath: string;
-  targetSize: number;
-}): Promise<Record<VisemeState, string>> {
-  const anchor = defaultMouthAnchorForCharacter(params.character);
+  targetHeight: number;
+  anchorOverride?: MouthAnchor;
+  mirror?: boolean;
+}): Promise<{
+  sprites: Record<VisemeState, string>;
+  width: number;
+  height: number;
+}> {
+  const anchor = params.anchorOverride || getPoseMouthAnchor(params.character, 'stand');
+  const evenH = params.targetHeight % 2 === 0 ? params.targetHeight : params.targetHeight + 1;
+  const mirror = Boolean(params.mirror);
+
   const cacheKey = crypto
     .createHash('sha1')
     .update(
       JSON.stringify({
-        v: 3,
+        v: 5,
         id: params.character.id,
         img: params.characterImagePath,
-        size: params.targetSize,
+        h: evenH,
+        mirror,
         anchor,
       })
     )
@@ -151,13 +147,36 @@ export async function ensureCharacterVisemeSprites(params: {
   const dir = path.join(VISEME_CACHE_DIR, cacheKey);
   fs.mkdirSync(dir, { recursive: true });
 
+  const basePng = path.join(dir, 'base_scaled.png');
+  if (!fs.existsSync(basePng)) {
+    const tmpScaled = path.join(dir, 'base_tmp.png');
+    await execFileAsync('convert', [
+      params.characterImagePath,
+      '-background', 'none',
+      '-resize', `x${evenH}`,
+      'PNG32:' + tmpScaled,
+    ]);
+    const dims = await getPngDimensions(tmpScaled);
+    const evenW = dims.width % 2 === 0 ? dims.width : dims.width + 1;
+    await execFileAsync('convert', [
+      tmpScaled,
+      '-background', 'none',
+      '-gravity', 'south',
+      '-extent', `${evenW}x${evenH}`,
+      'PNG32:' + basePng,
+    ]);
+    if (fs.existsSync(tmpScaled)) fs.unlinkSync(tmpScaled);
+  }
+
+  const finalDims = await getPngDimensions(basePng);
+  const spriteW = finalDims.width;
+  const spriteH = finalDims.height;
+
   const result = {} as Record<VisemeState, string>;
-  const sz = params.targetSize;
-  const r = Math.round(sz / 2);
-  const mouthW = Math.max(36, Math.round(sz * anchor.wRatio));
-  const mouthH = Math.max(22, Math.round(sz * anchor.hRatio));
-  const mouthLeft = Math.round(sz * anchor.xRatio - mouthW / 2);
-  const mouthTop = Math.round(sz * anchor.yRatio - mouthH / 2);
+  const mouthW = Math.max(18, Math.round(spriteW * anchor.wRatio));
+  const mouthH = Math.max(12, Math.round(spriteH * anchor.hRatio));
+  const mouthLeft = Math.max(0, Math.round(spriteW * anchor.xRatio - mouthW / 2));
+  const mouthTop = Math.max(0, Math.round(spriteH * anchor.yRatio - mouthH / 2));
 
   for (const viseme of ALL_VISEMES) {
     const outPng = path.join(dir, `char_${viseme}.png`);
@@ -165,25 +184,10 @@ export async function ensureCharacterVisemeSprites(params: {
     if (fs.existsSync(outPng)) continue;
 
     if (viseme === 'smile') {
-      await execFileAsync('convert', [
-        params.characterImagePath,
-        '-resize', `${sz}x${sz}^`,
-        '-gravity', 'center',
-        '-extent', `${sz}x${sz}`,
-        '(',
-        '-size', `${sz}x${sz}`, 'xc:none',
-        '-fill', 'white',
-        '-draw', `circle ${r},${r} ${r},4`,
-        ')',
-        '-alpha', 'off',
-        '-compose', 'CopyOpacity',
-        '-composite',
-        '-stroke', '#25B9E6',
-        '-strokewidth', '4',
-        '-fill', 'none',
-        '-draw', `circle ${r},${r} ${r},4`,
-        outPng,
-      ]);
+      const args = [basePng];
+      if (mirror) args.push('-flop');
+      args.push('PNG32:' + outPng);
+      await execFileAsync('convert', args);
       continue;
     }
 
@@ -196,32 +200,21 @@ export async function ensureCharacterVisemeSprites(params: {
       mouthH,
     });
 
-    await execFileAsync('convert', [
-      params.characterImagePath,
-      '-resize', `${sz}x${sz}^`,
-      '-gravity', 'center',
-      '-extent', `${sz}x${sz}`,
+    const args = [
+      basePng,
       '-gravity', 'northwest',
       mouthPng,
       '-geometry', `+${mouthLeft}+${mouthTop}`,
+      '-compose', 'Over',
       '-composite',
-      '(',
-      '-size', `${sz}x${sz}`, 'xc:none',
-      '-fill', 'white',
-      '-draw', `circle ${r},${r} ${r},4`,
-      ')',
-      '-alpha', 'off',
-      '-compose', 'CopyOpacity',
-      '-composite',
-      '-stroke', '#25B9E6',
-      '-strokewidth', '4',
-      '-fill', 'none',
-      '-draw', `circle ${r},${r} ${r},4`,
-      outPng,
-    ]);
+    ];
+    if (mirror) args.push('-flop');
+    args.push('PNG32:' + outPng);
+
+    await execFileAsync('convert', args);
   }
 
-  return result;
+  return { sprites: result, width: spriteW, height: spriteH };
 }
 
 export function writeCharacterLipSyncConcatFile(params: {

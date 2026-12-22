@@ -13,6 +13,16 @@ import type {
 } from '../types/studio.ts';
 import { ensureMp4FileName } from './downloadVideo.ts';
 import { savePermanentVideoBlob } from './localVideoArchive.ts';
+import {
+  deriveChalkboardSlide,
+  getChikuEmotionAssetUrl,
+  getChikuEmotionForSection,
+  getPoseAssetUrl,
+  getPoseForSection,
+  getPoseMouthAnchor,
+  getSecondaryPoseForSection,
+  resolveEnvironmentUrl,
+} from './mascotHelper.ts';
 import { buildOutputFileName } from './promptEngine.ts';
 import { drawThumbnailVariantOnCanvas } from './thumbnailGenerator.ts';
 
@@ -58,42 +68,23 @@ function getCanvasDimensions(aspectRatio: VideoProject['aspectRatio']) {
 }
 
 function getDefaultAnchor(char: CharacterProfile): MouthAnchor {
-  if (char.mouthAnchor) return char.mouthAnchor;
-  if (char.roleType === 'Friendly AI Robot' || char.isMascot) {
-    return {
-      xRatio: 0.5,
-      yRatio: 0.332,
-      wRatio: 0.145,
-      hRatio: 0.07,
-      style: 'robot',
-      skinColor: '#071B46',
-      lipColor: '#3CF2FF',
-    };
-  }
-  return {
-    xRatio: 0.503,
-    yRatio: 0.35,
-    wRatio: 0.13,
-    hRatio: 0.06,
-    style: 'human',
-    skinColor: '#D68D6D',
-    lipColor: '#B5574E',
-  };
+  return getPoseMouthAnchor(char, 'stand');
 }
 
 function drawMouthOnCanvas(
   ctx: CanvasRenderingContext2D,
   charX: number,
   charY: number,
-  charSize: number,
+  charW: number,
+  charH: number,
   anchor: MouthAnchor,
   viseme: VisemeState
 ) {
   if (viseme === 'smile') return;
-  const mx = charX + charSize * anchor.xRatio;
-  const my = charY + charSize * anchor.yRatio;
-  const mw = charSize * anchor.wRatio;
-  const mh = charSize * anchor.hRatio;
+  const mx = charX + charW * anchor.xRatio;
+  const my = charY + charH * anchor.yRatio;
+  const mw = Math.max(16, charW * anchor.wRatio);
+  const mh = Math.max(10, charH * anchor.hRatio);
 
   ctx.save();
   const grad = ctx.createRadialGradient(mx, my, mw * 0.1, mx, my, mw * 0.56);
@@ -102,7 +93,7 @@ function drawMouthOnCanvas(
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.ellipse(mx, my, mw * 0.55, mh * 0.6, 0, 0, Math.PI * 2);
+  ctx.ellipse(mx, my, mw * 0.55, mh * 0.62, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (anchor.style === 'robot') {
@@ -118,7 +109,7 @@ function drawMouthOnCanvas(
       ctx.fillStyle = '#031130';
       ctx.lineWidth = Math.max(2, mh * 0.18);
       ctx.beginPath();
-      ctx.ellipse(mx, my, mw * 0.18, mh * 0.34, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my, mw * 0.19, mh * 0.36, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else {
@@ -126,8 +117,8 @@ function drawMouthOnCanvas(
       ctx.ellipse(
         mx,
         my,
-        mw * (viseme === 'wide_ah' ? 0.34 : 0.28),
-        mh * (viseme === 'wide_ah' ? 0.34 : 0.22),
+        mw * (viseme === 'wide_ah' ? 0.35 : 0.28),
+        mh * (viseme === 'wide_ah' ? 0.36 : 0.23),
         0,
         0,
         Math.PI * 2
@@ -136,7 +127,7 @@ function drawMouthOnCanvas(
     }
   } else {
     ctx.strokeStyle = anchor.lipColor;
-    ctx.lineWidth = Math.max(2, mh * 0.14);
+    ctx.lineWidth = Math.max(1.8, mh * 0.14);
     if (viseme === 'closed') {
       ctx.beginPath();
       ctx.moveTo(mx - mw * 0.28, my);
@@ -145,7 +136,7 @@ function drawMouthOnCanvas(
     } else if (viseme === 'round_o') {
       ctx.fillStyle = '#4B1514';
       ctx.beginPath();
-      ctx.ellipse(mx, my, mw * 0.16, mh * 0.32, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my, mw * 0.17, mh * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else {
@@ -155,7 +146,7 @@ function drawMouthOnCanvas(
         mx,
         my,
         mw * 0.32,
-        mh * (viseme === 'wide_ah' ? 0.38 : 0.24),
+        mh * (viseme === 'wide_ah' ? 0.4 : 0.25),
         0,
         0,
         Math.PI * 2
@@ -195,6 +186,7 @@ function generateBrowserThumbnails(
   envImg: HTMLImageElement | null,
   charImg: HTMLImageElement | null,
   logoImg: HTMLImageElement | null,
+  emotionImg: HTMLImageElement | null,
   project: VideoProject
 ): { dataUrls: string[]; canvases: HTMLCanvasElement[] } {
   const canvases: HTMLCanvasElement[] = [];
@@ -208,6 +200,7 @@ function generateBrowserThumbnails(
       envImg,
       charImg,
       logoImg,
+      emotionImg,
       project,
       variantIndex: i,
     });
@@ -289,9 +282,9 @@ function drawRoundedRectPath(
 function drawCartoonCharacterStage(params: {
   ctx: CanvasRenderingContext2D;
   img: HTMLImageElement | null;
-  x: number;
-  y: number;
-  size: number;
+  centerX: number;
+  footY: number;
+  targetHeight: number;
   anchor: MouthAnchor;
   viseme: VisemeState;
   isSpeaking: boolean;
@@ -299,13 +292,14 @@ function drawCartoonCharacterStage(params: {
   shortName: string;
   tSec: number;
   blinkOffset: number;
+  mirror?: boolean;
 }) {
   const {
     ctx,
     img,
-    x,
-    y,
-    size,
+    centerX,
+    footY,
+    targetHeight,
     anchor,
     viseme,
     isSpeaking,
@@ -313,108 +307,197 @@ function drawCartoonCharacterStage(params: {
     shortName,
     tSec,
     blinkOffset,
+    mirror = false,
   } = params;
 
-  const cx = x + size / 2;
-  const cy = y + size / 2;
-  const scale = isSpeaking ? 1.06 + Math.sin(tSec * 8) * 0.012 : 0.94;
-  const tilt = isSpeaking ? Math.sin(tSec * 4.2) * 0.032 : Math.sin(tSec * 1.8 + blinkOffset) * 0.014;
-  const radius = size / 2;
+  const imgAspect =
+    img && img.width > 0 && img.height > 0 ? img.width / img.height : 0.72;
+  const drawH = targetHeight;
+  const drawW = Math.round(targetHeight * imgAspect);
+  const scale = isSpeaking ? 1.04 + Math.sin(tSec * 8) * 0.01 : 0.97;
+  const bobY = isSpeaking ? Math.sin(tSec * 9) * 3.5 : Math.sin(tSec * 2 + blinkOffset) * 1.5;
 
+  // Soft floor contact shadow
   ctx.save();
-  ctx.fillStyle = 'rgba(7, 27, 77, 0.5)';
+  ctx.fillStyle = 'rgba(7, 27, 77, 0.28)';
   ctx.beginPath();
-  ctx.ellipse(cx, y + size + 10, size * 0.42 * scale, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(centerX, footY + 4, drawW * 0.38 * scale, 10, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
+  const scaledW = drawW * scale;
+  const scaledH = drawH * scale;
+  const centerY = footY - scaledH / 2 + bobY;
+
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(scale, scale);
-  ctx.rotate(tilt);
-
-  if (isSpeaking) {
-    ctx.fillStyle = accentColor;
-    ctx.globalAlpha = 0.28 + 0.1 * Math.sin(tSec * 9);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
+  ctx.translate(centerX, centerY);
+  if (mirror) {
+    ctx.scale(-1, 1);
   }
-
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.clip();
+  ctx.shadowColor = 'rgba(7, 27, 77, 0.35)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
 
   if (img) {
-    ctx.drawImage(img, -size / 2, -size / 2, size, size);
+    ctx.drawImage(img, -scaledW / 2, -scaledH / 2, scaledW, scaledH);
   } else {
     ctx.fillStyle = '#0B245C';
-    ctx.fillRect(-size / 2, -size / 2, size, size);
+    ctx.fillRect(-scaledW / 2, -scaledH / 2, scaledW, scaledH);
   }
-
-  drawMouthOnCanvas(ctx, -size / 2, -size / 2, size, anchor, viseme);
-
-  const blinkPhase = (tSec + blinkOffset) % 3.4;
-  if (blinkPhase > 3.24) {
-    const eyeY = -size * 0.24;
-    const eyeSpread = size * 0.095;
-    ctx.fillStyle = anchor.skinColor;
-    ctx.beginPath();
-    ctx.ellipse(-eyeSpread, eyeY, size * 0.048, size * 0.032, 0, 0, Math.PI * 2);
-    ctx.ellipse(eyeSpread, eyeY, size * 0.048, size * 0.032, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(scale, scale);
-  ctx.strokeStyle = isSpeaking ? accentColor : 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = isSpeaking ? 5 : 2.5;
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.shadowColor = 'transparent';
+  drawMouthOnCanvas(ctx, -scaledW / 2, -scaledH / 2, scaledW, scaledH, anchor, viseme);
   ctx.restore();
 
   if (isSpeaking) {
     ctx.save();
-    ctx.font = `bold ${Math.max(13, Math.round(size * 0.095))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `bold ${Math.max(12, Math.round(targetHeight * 0.052))}px "Plus Jakarta Sans", sans-serif`;
     const label = shortName.slice(0, 14);
     const labelW = ctx.measureText(label).width;
-    const bw = labelW + 46;
-    const bh = Math.max(28, Math.round(size * 0.17));
-    const bx = cx - bw / 2;
-    const by = cy - radius * scale - bh - 16 + Math.sin(tSec * 7) * 2;
+    const bw = labelW + 44;
+    const bh = Math.max(26, Math.round(targetHeight * 0.095));
+    const bx = centerX - bw / 2;
+    const by = Math.max(8, footY - scaledH + bobY - bh - 10);
 
     ctx.fillStyle = '#FFFFFF';
-    drawRoundedRectPath(ctx, bx, by, bw, bh, bh / 2);
+    drawRoundedRectPath(ctx, bx, by, bw, bh, 6);
     ctx.fill();
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.moveTo(cx - 7, by + bh - 1);
-    ctx.lineTo(cx + 7, by + bh - 1);
-    ctx.lineTo(cx, by + bh + 9);
-    ctx.closePath();
-    ctx.fill();
-
     ctx.fillStyle = '#071B4D';
-    ctx.fillText(label, bx + 12, by + bh * 0.66);
+    ctx.fillText(label, bx + 11, by + bh * 0.67);
 
-    const barX = bx + labelW + 20;
+    const barX = bx + labelW + 19;
     const midY = by + bh / 2;
     for (let b = 0; b < 3; b++) {
-      const barH = 5 + Math.abs(Math.sin(tSec * 13 + b * 1.1)) * (bh * 0.36);
+      const barH = 4 + Math.abs(Math.sin(tSec * 13 + b * 1.1)) * (bh * 0.36);
       ctx.fillStyle = accentColor;
       ctx.fillRect(barX + b * 5, midY - barH / 2, 3, barH);
     }
     ctx.restore();
   }
+}
+
+function drawByjusChalkboardOnCanvas(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  headerH: number;
+  aspectRatio: VideoProject['aspectRatio'];
+  scene: VideoProject['scenes'][number];
+  projectTopic: string;
+  emotionImg: HTMLImageElement | null;
+  tSec: number;
+  sceneDur: number;
+  revealAnswer: boolean;
+}) {
+  const {
+    ctx,
+    width,
+    height,
+    headerH,
+    aspectRatio,
+    scene,
+    projectTopic,
+    emotionImg,
+    tSec,
+    sceneDur,
+    revealAnswer,
+  } = params;
+
+  const slide = deriveChalkboardSlide(scene, projectTopic, { revealAnswer });
+  const isWide = aspectRatio === '16:9';
+  const bx = isWide ? Math.round(width * 0.23) : Math.round(width * 0.05);
+  const by = isWide ? Math.round(headerH + height * 0.03) : Math.round(headerH + height * 0.032);
+  const bw = isWide ? Math.round(width * 0.54) : Math.round(width * 0.90);
+  const bh = isWide ? Math.round(height * 0.53) : Math.round(height * 0.27);
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(22, 74, 52, 0.96)';
+  drawRoundedRectPath(ctx, bx, by, bw, bh, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#C97B36';
+  ctx.lineWidth = isWide ? 5 : 4;
+  ctx.stroke();
+
+  const pad = isWide ? 16 : 16;
+  const headerFontPx = Math.max(11, Math.round(bw * 0.024));
+  const titleFontPx = Math.max(14, Math.round(bw * 0.033));
+
+  ctx.fillStyle = slide.answerRevealed ? '#6EE7B7' : '#FDE047';
+  ctx.font = `bold ${headerFontPx}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText(slide.headerTag, bx + pad, by + pad + headerFontPx);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `bold ${titleFontPx}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText(slide.boardTitle.slice(0, 38), bx + pad, by + pad + headerFontPx + titleFontPx + 6);
+
+  if (emotionImg && emotionImg.width > 0) {
+    const emoSize = Math.round(bw * (isWide ? 0.095 : 0.1));
+    ctx.drawImage(emotionImg, bx + bw - emoSize - pad, by + pad - 2, emoSize, emoSize);
+  }
+
+  const nCount = slide.nodes.length;
+  const cardsY = by + pad + headerFontPx + titleFontPx + 12;
+  const takeawayH = Math.max(18, Math.round(bh * 0.15));
+  const cardsH = Math.max(46, by + bh - takeawayH - cardsY - 6);
+  const gap = isWide ? 8 : 10;
+  const cardW = (bw - pad * 2 - gap * (nCount - 1)) / nCount;
+  const progress = Math.min(1, tSec / Math.max(3, sceneDur));
+  const activeIdx = Math.min(nCount - 1, Math.floor(progress * nCount));
+
+  slide.nodes.forEach((node, idx) => {
+    const nx = bx + pad + idx * (cardW + gap);
+    const isActive = idx === activeIdx;
+    const isRevealed = idx <= activeIdx;
+
+    ctx.fillStyle = isActive
+      ? 'rgba(15, 55, 37, 0.92)'
+      : isRevealed
+        ? 'rgba(255, 255, 255, 0.13)'
+        : 'rgba(255, 255, 255, 0.06)';
+    drawRoundedRectPath(ctx, nx, cardsY, cardW, cardsH, 7);
+    ctx.fill();
+    ctx.strokeStyle = isActive ? '#FDE047' : 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = isActive ? 2 : 1;
+    ctx.stroke();
+
+    const badgeSz = Math.max(14, Math.round(bw * 0.036));
+    ctx.fillStyle = isActive ? '#FDE047' : '#38BDF8';
+    drawRoundedRectPath(ctx, nx + 6, cardsY + 6, badgeSz, badgeSz, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#071B4D';
+    ctx.font = `bold ${Math.max(9, Math.round(badgeSz * 0.62))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(node.badge, nx + 6 + badgeSz / 2, cardsY + 6 + badgeSz * 0.74);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#FDE047';
+    ctx.font = `bold ${Math.max(9, Math.round(bw * 0.023))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText(node.heading.slice(0, 14), nx + 10 + badgeSz, cardsY + 6 + badgeSz * 0.74);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = `500 ${Math.max(9, Math.round(bw * 0.021))}px "DM Sans", sans-serif`;
+    const detailLines = wrapTextLines(ctx, node.detail, cardW - 12).slice(0, 2);
+    detailLines.forEach((dl, lIdx) => {
+      ctx.fillText(
+        dl,
+        nx + 6,
+        cardsY + badgeSz + 18 + lIdx * Math.max(11, Math.round(bw * 0.026))
+      );
+    });
+  });
+
+  const stripY = by + bh - takeawayH - 4;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  drawRoundedRectPath(ctx, bx + pad, stripY, bw - pad * 2, takeawayH, 5);
+  ctx.fill();
+  ctx.fillStyle = '#5EEAD4';
+  ctx.font = `bold ${Math.max(9, Math.round(bw * 0.023))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText(slide.takeawayLine.slice(0, 44), bx + pad + 8, stripY + takeawayH * 0.68);
+  ctx.restore();
 }
 
 async function audioUrlToArrayBuffer(url: string): Promise<ArrayBuffer> {
@@ -562,7 +645,9 @@ async function fetchAndDecodeSceneVoice(params: {
             endSec: cursor + tDur,
             audioBuffer: turnBuf,
           });
-          cursor += tDur + (tIdx < rawTurns.length - 1 ? pauseSec : 0);
+          const nextIsAnswer = rawTurns[tIdx + 1]?.keyword?.startsWith('ANSWER');
+          const gapPause = nextIsAnswer ? 0.85 : pauseSec;
+          cursor += tDur + (tIdx < rawTurns.length - 1 ? gapPause : 0);
         }
 
         let fullBuffer: AudioBuffer | null = null;
@@ -674,14 +759,47 @@ export async function startBrowserRenderJob(params: {
   };
   onUpdate({ ...state });
 
-  const [logoImg, primaryImg, secondaryImg, ...envImgs] = await Promise.all([
+  const scenePoseUrls = new Set<string>();
+  const emotionUrls = new Set<string>();
+  project.scenes.forEach((s) => {
+    const pPose = getPoseForSection(s.sectionType, s.order);
+    scenePoseUrls.add(getPoseAssetUrl(character, pPose));
+    if (secondaryCharacter) {
+      const sPose = getSecondaryPoseForSection(s.sectionType, s.order);
+      scenePoseUrls.add(getPoseAssetUrl(secondaryCharacter, sPose));
+    }
+    emotionUrls.add(getChikuEmotionAssetUrl(getChikuEmotionForSection(s.sectionType)));
+  });
+
+  const poseUrlList = Array.from(scenePoseUrls);
+  const emotionUrlList = Array.from(emotionUrls);
+
+  const [logoImg, primaryImg, secondaryImg, ...restImgs] = await Promise.all([
     loadImage(NATTON_BRAND_LOGO_URL),
-    loadImage(character.referenceImage),
+    loadImage(getPoseAssetUrl(character, 'point')).then((i) => i || loadImage(character.referenceImage)),
     secondaryCharacter ? loadImage(secondaryCharacter.referenceImage) : Promise.resolve(null),
-    ...project.scenes.map((s) => loadImage(s.environmentImage)),
+    ...project.scenes.map((s) => loadImage(resolveEnvironmentUrl(s.environmentImage))),
+    ...poseUrlList.map((u) => loadImage(u)),
+    ...emotionUrlList.map((u) => loadImage(u)),
   ]);
 
-  const generatedThumbs = generateBrowserThumbnails(envImgs[0] || null, primaryImg, logoImg, project);
+  const envImgs = restImgs.slice(0, project.scenes.length);
+  const poseImgMap = new Map<string, HTMLImageElement | null>();
+  poseUrlList.forEach((u, idx) => {
+    poseImgMap.set(u, restImgs[project.scenes.length + idx] || null);
+  });
+  const emotionImgMap = new Map<string, HTMLImageElement | null>();
+  emotionUrlList.forEach((u, idx) => {
+    emotionImgMap.set(u, restImgs[project.scenes.length + poseUrlList.length + idx] || null);
+  });
+
+  const generatedThumbs = generateBrowserThumbnails(
+    envImgs[0] || null,
+    primaryImg,
+    logoImg,
+    emotionImgMap.get(emotionUrlList[0]) || null,
+    project
+  );
   const selectedThumbIdx = Math.min(2, Math.max(0, Number(project.selectedThumbnailIndex) || 0));
   const selectedThumbCanvas = generatedThumbs.canvases[selectedThumbIdx] || generatedThumbs.canvases[0] || null;
   state.thumbnails = generatedThumbs.dataUrls;
@@ -705,50 +823,52 @@ export async function startBrowserRenderJob(params: {
   const twoWay = Boolean(project.twoWayDialogueEnabled && secondaryCharacter && sAnchor);
 
   const shortTopic = project.name.replace(/\s+/g, ' ').trim().slice(0, 48);
-  const introVoicePromise = project.introEnabled
-    ? fetchSingleSpeechClip({
+  const introVoice = project.introEnabled
+    ? await fetchSingleSpeechClip({
         narrationEn: `Welcome to NATTON SkillX Junior! Today's lesson: ${shortTopic}.`,
         narrationKn: `ನ್ಯಾಟನ್ ಸ್ಕಿಲ್‌ಎಕ್ಸ್ ಜೂನಿಯರ್‌ಗೆ ಸ್ವಾಗತ! ಇಂದಿನ ಪಾಠ: ${shortTopic}.`,
         language: project.language === 'Kannada' ? 'Kannada' : 'English',
         voiceStyle: character.voiceStyle || project.voiceStyle,
         ageGroup: project.ageGroup,
       })
-    : Promise.resolve(null);
+    : null;
 
-  const outroVoicePromise = project.outroEnabled
-    ? fetchSingleSpeechClip({
+  const sceneVoices: DecodedSceneVoice[] = new Array(project.scenes.length);
+  for (let i = 0; i < project.scenes.length; i++) {
+    let voiceRes = await fetchAndDecodeSceneVoice({
+      project,
+      character,
+      secondaryCharacter,
+      sceneIndex: i,
+      twoWay,
+    });
+    if (!voiceRes.hasHumanVoice) {
+      await new Promise((r) => setTimeout(r, 300));
+      voiceRes = await fetchAndDecodeSceneVoice({
+        project,
+        character,
+        secondaryCharacter,
+        sceneIndex: i,
+        twoWay,
+      });
+    }
+    sceneVoices[i] = voiceRes;
+    state.progress = 12 + Math.round(((i + 1) / Math.max(1, project.scenes.length)) * 22);
+    state.currentStepLabel = `Prepared voiceover ${i + 1}/${project.scenes.length}`;
+    state.updatedAt = new Date().toISOString();
+    onUpdate({ ...state });
+  }
+
+  const outroVoice = project.outroEnabled
+    ? await fetchSingleSpeechClip({
         narrationEn: 'Thanks for learning with NATTON SkillX Junior! Keep exploring and creating.',
         narrationKn: 'ನ್ಯಾಟನ್ ಸ್ಕಿಲ್‌ಎಕ್ಸ್ ಜೂನಿಯರ್ ಜೊತೆ ಕಲಿತಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು!',
         language: project.language === 'Kannada' ? 'Kannada' : 'English',
         voiceStyle: character.voiceStyle || project.voiceStyle,
         ageGroup: project.ageGroup,
       })
-    : Promise.resolve(null);
+    : null;
 
-  const sceneVoices: DecodedSceneVoice[] = new Array(project.scenes.length);
-  for (let i = 0; i < project.scenes.length; i += 2) {
-    const batchIndexes = [i, i + 1].filter((idx) => idx < project.scenes.length);
-    const batchResults = await Promise.all(
-      batchIndexes.map((idx) =>
-        fetchAndDecodeSceneVoice({
-          project,
-          character,
-          secondaryCharacter,
-          sceneIndex: idx,
-          twoWay,
-        })
-      )
-    );
-    batchIndexes.forEach((idx, bPos) => {
-      sceneVoices[idx] = batchResults[bPos];
-    });
-    state.progress = 12 + Math.round(((i + batchIndexes.length) / Math.max(1, project.scenes.length)) * 22);
-    state.currentStepLabel = `Prepared voiceover ${Math.min(project.scenes.length, i + batchIndexes.length)}/${project.scenes.length}`;
-    state.updatedAt = new Date().toISOString();
-    onUpdate({ ...state });
-  }
-
-  const [introVoice, outroVoice] = await Promise.all([introVoicePromise, outroVoicePromise]);
   const voiceSuccessCount = sceneVoices.filter((v) => v?.hasHumanVoice).length;
 
   // Build deterministic exact timeline
@@ -863,21 +983,24 @@ export async function startBrowserRenderJob(params: {
   const masterAudio = await offlineCtx.startRendering();
   const openingRms = measureRmsInWindow(masterAudio, 0, Math.min(3.5, totalDurationSec));
   const fullRms = measureRmsInWindow(masterAudio, 0, totalDurationSec);
+  const allScenesHaveAudio = timeline
+    .filter((seg) => seg.kind === 'scene')
+    .every((seg) => measureRmsInWindow(masterAudio, seg.startSec, seg.endSec) > 0.002);
   const hasOpeningVoice = Boolean((introVoice || sceneVoices[0]?.hasHumanVoice) && openingRms > 0.002);
 
   // Pure time-indexed frame drawer used by BOTH WebCodecs MP4 encoder & MediaRecorder fallback
   const headerH = Math.round(height * 0.085);
   const subBoxH = Math.round(height * 0.24);
   const subBoxY = height - subBoxH;
-  const charSize = twoWay
+  const charTargetH = twoWay
     ? project.aspectRatio === '9:16'
-      ? Math.round(width * 0.36)
+      ? Math.round(height * 0.34)
       : project.aspectRatio === '1:1'
-        ? Math.round(width * 0.28)
-        : Math.round(height * 0.33)
+        ? Math.round(height * 0.38)
+        : Math.round(height * 0.48)
     : project.aspectRatio === '9:16'
-      ? Math.round(width * 0.44)
-      : Math.round(height * 0.36);
+      ? Math.round(height * 0.38)
+      : Math.round(height * 0.52);
 
   const drawFrameAt = (globalSec: number) => {
     const seg =
@@ -958,27 +1081,21 @@ export async function startBrowserRenderJob(params: {
     const scene = project.scenes[i];
     const envImg = envImgs[i] || null;
     const voiceData = sceneVoices[i];
+    const sceneDur = Math.max(3, seg.endSec - seg.startSec);
 
-    ctx.fillStyle = '#071B4D';
+    ctx.fillStyle = '#F5ECD7';
     ctx.fillRect(0, 0, width, height);
-    if (envImg) {
-      const kbScale = 1.03 + 0.025 * Math.sin(tSec * 0.55);
-      const kbX = (width - width * kbScale) * (0.5 + 0.25 * Math.sin(tSec * 0.35));
-      const kbY = (height - height * kbScale) * 0.4;
-      ctx.drawImage(envImg, kbX, kbY, width * kbScale, height * kbScale);
+    if (envImg && envImg.width > 0 && envImg.height > 0) {
+      // Exact aspect-cover scaling keeping sunlit classroom chalkboard aligned
+      const coverScale = Math.max(width / envImg.width, height / envImg.height);
+      const dw = envImg.width * coverScale;
+      const dh = envImg.height * coverScale;
+      ctx.drawImage(envImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
     }
 
-    const gradOverlay = ctx.createLinearGradient(0, 0, 0, height);
-    gradOverlay.addColorStop(0, 'rgba(7,27,77,0.52)');
-    gradOverlay.addColorStop(0.35, 'rgba(7,27,77,0.12)');
-    gradOverlay.addColorStop(0.75, 'rgba(7,27,77,0.45)');
-    gradOverlay.addColorStop(1, 'rgba(7,27,77,0.92)');
-    ctx.fillStyle = gradOverlay;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.fillStyle = 'rgba(7,27,77,0.86)';
+    ctx.fillStyle = 'rgba(7,27,77,0.88)';
     ctx.fillRect(0, 0, width, headerH);
-    ctx.fillStyle = 'rgba(7,27,77,0.94)';
+    ctx.fillStyle = 'rgba(7,27,77,0.95)';
     ctx.fillRect(0, subBoxY, width, subBoxH);
     ctx.fillStyle = '#25B9E6';
     ctx.fillRect(0, subBoxY, width, 4);
@@ -987,6 +1104,33 @@ export async function startBrowserRenderJob(params: {
       voiceData?.turns.find((tr) => tSec >= tr.startSec && tSec <= tr.endSec) ||
       voiceData?.turns[voiceData.turns.length - 1] ||
       null;
+    const activeTurnIdx = activeTurn && voiceData?.turns
+      ? voiceData.turns.indexOf(activeTurn)
+      : -1;
+    const answerStartSec = voiceData?.turns?.[2]?.startSec;
+    const revealAnswer =
+      activeTurnIdx >= 2 ||
+      Boolean(activeTurn?.keyword?.startsWith('ANSWER')) ||
+      (typeof answerStartSec === 'number' && tSec >= answerStartSec);
+
+    // Draw BYJU'S-Style Animated Green Chalkboard Explainer inside the board frame
+    const emotionKey = revealAnswer && scene.sectionType === 'Interactive Question'
+      ? 'check'
+      : getChikuEmotionForSection(scene.sectionType);
+    const emoImg = emotionImgMap.get(getChikuEmotionAssetUrl(emotionKey)) || null;
+    drawByjusChalkboardOnCanvas({
+      ctx,
+      width,
+      height,
+      headerH,
+      aspectRatio: project.aspectRatio,
+      scene,
+      projectTopic: project.topic || project.name,
+      emotionImg: emoImg,
+      tSec,
+      sceneDur,
+      revealAnswer,
+    });
 
     const pViseme =
       voiceData && voiceData.primaryVisemes.length > 0
@@ -999,69 +1143,71 @@ export async function startBrowserRenderJob(params: {
 
     const pSpeaking = activeTurn ? activeTurn.speaker === 'primary' : pViseme !== 'smile';
     const sSpeaking = Boolean(twoWay && activeTurn && activeTurn.speaker === 'secondary');
-    const pBob = pSpeaking ? Math.sin(tSec * 9.5) * 3 : Math.sin(tSec * 2) * 1.5;
-    const sBob = sSpeaking ? Math.sin(tSec * 9.5) * 3 : Math.sin(tSec * 2 + 1.5) * 1.5;
 
-    if (twoWay && project.aspectRatio === '16:9') {
-      const kwText = (activeTurn?.keyword || scene.subtitleKeyword || 'LEARN').toUpperCase();
-      ctx.save();
-      const badgeY = subBoxY - charSize * 0.56 + Math.sin(tSec * 2.8) * 6;
-      ctx.font = `bold ${Math.max(15, Math.round(width * 0.017))}px "Plus Jakarta Sans", sans-serif`;
-      const kwW = ctx.measureText(kwText).width + 38;
-      ctx.fillStyle = 'rgba(7, 27, 77, 0.86)';
-      drawRoundedRectPath(ctx, width / 2 - kwW / 2, badgeY - 18, kwW, 36, 18);
-      ctx.fill();
-      ctx.strokeStyle = '#20C5D8';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#25B9E6';
-      ctx.textAlign = 'center';
-      ctx.fillText(kwText, width / 2, badgeY + 6);
-      ctx.textAlign = 'left';
-      ctx.restore();
-    }
+    const pPose = getPoseForSection(scene.sectionType, scene.order);
+    const sPose = getSecondaryPoseForSection(scene.sectionType, scene.order);
+    const pPoseImg = poseImgMap.get(getPoseAssetUrl(character, pPose)) || primaryImg;
+    const sPoseImg = secondaryCharacter
+      ? poseImgMap.get(getPoseAssetUrl(secondaryCharacter, sPose)) || secondaryImg
+      : null;
+
+    const pPoseAnchor = getPoseMouthAnchor(character, pPose);
+    const sPoseAnchor = secondaryCharacter ? getPoseMouthAnchor(secondaryCharacter, sPose) : sAnchor;
 
     const pShortName = character.name.split('(')[0].trim();
     const sShortName = secondaryCharacter?.name.split('(')[0].trim() || 'Co-Host';
 
-    const pX = twoWay
-      ? Math.round(width * 0.05)
+    const footY = subBoxY - 8;
+    const targetPrimaryX = twoWay
+      ? Math.round(width * (project.aspectRatio === '9:16' ? 0.23 : 0.125))
       : project.aspectRatio === '9:16'
-        ? (width - charSize) / 2
-        : Math.round(width * 0.06);
-    const pY = subBoxY - charSize - 16 + pBob;
+        ? Math.round(width * 0.5)
+        : Math.round(width * 0.15);
+
+    // Sequential Mascot Entrance: Teacher enters first (0s -> 0.65s), then Student enters (0.75s -> 1.45s)
+    const teacherEnterProgress = Math.min(1, Math.max(0, tSec / 0.65));
+    const teacherEase = 1 - Math.pow(1 - teacherEnterProgress, 3);
+    const startOffLeftX = -Math.round(charTargetH * 0.45);
+    const animatedPrimaryX = startOffLeftX + (targetPrimaryX - startOffLeftX) * teacherEase;
 
     drawCartoonCharacterStage({
       ctx,
-      img: primaryImg,
-      x: pX,
-      y: pY,
-      size: charSize,
-      anchor: pAnchor,
+      img: pPoseImg,
+      centerX: animatedPrimaryX,
+      footY,
+      targetHeight: charTargetH,
+      anchor: pPoseAnchor,
       viseme: pViseme,
       isSpeaking: pSpeaking,
       accentColor: '#25B9E6',
       shortName: pShortName,
       tSec,
       blinkOffset: 0.4,
+      mirror: false,
     });
 
-    if (twoWay && secondaryImg && sAnchor) {
-      const sX = width - charSize - Math.round(width * 0.05);
-      const sY = subBoxY - charSize - 16 + sBob;
+    if (twoWay && sPoseImg && sPoseAnchor && tSec >= 0.75) {
+      const targetSecondaryX = Math.round(width * (project.aspectRatio === '9:16' ? 0.77 : 0.875));
+      const studentEnterProgress = Math.min(1, Math.max(0, (tSec - 0.75) / 0.7));
+      const studentEase = 1 - Math.pow(1 - studentEnterProgress, 3);
+      const startOffRightX = width + Math.round(charTargetH * 0.45);
+      const animatedSecondaryX =
+        startOffRightX - (startOffRightX - targetSecondaryX) * studentEase;
+
       drawCartoonCharacterStage({
         ctx,
-        img: secondaryImg,
-        x: sX,
-        y: sY,
-        size: charSize,
-        anchor: sAnchor,
+        img: sPoseImg,
+        centerX: animatedSecondaryX,
+        footY,
+        targetHeight: charTargetH,
+        anchor: sPoseAnchor,
         viseme: sViseme,
         isSpeaking: sSpeaking,
         accentColor: '#F47B32',
         shortName: sShortName,
         tSec,
         blinkOffset: 1.9,
+        mirror: sPose === 'point' || sPose === 'run',
       });
     }
 
@@ -1077,15 +1223,15 @@ export async function startBrowserRenderJob(params: {
     }
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold ${Math.max(15, Math.round(width * 0.018))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `bold ${Math.max(15, Math.round(width * 0.017))}px "Plus Jakarta Sans", sans-serif`;
     ctx.fillText(
-      `NATTON SkillX Junior  |  Scene ${i + 1}/${project.scenes.length}: ${scene.sectionType}`,
+      `NATTON SkillX Junior  ·  Online Recorded Class  |  Lesson ${i + 1}/${project.scenes.length}: ${scene.sectionType}`,
       24,
       Math.round(headerH * 0.42)
     );
-    ctx.fillStyle = '#20C5D8';
-    ctx.font = `500 ${Math.max(14, Math.round(width * 0.016))}px "DM Sans", sans-serif`;
-    ctx.fillText(scene.title.slice(0, 52), 24, Math.round(headerH * 0.78));
+    ctx.fillStyle = '#5EEAD4';
+    ctx.font = `500 ${Math.max(13, Math.round(width * 0.015))}px "DM Sans", sans-serif`;
+    ctx.fillText(scene.title.slice(0, 56), 24, Math.round(headerH * 0.78));
 
     const speakerColor = activeTurn?.speaker === 'secondary' ? '#F47B32' : '#25B9E6';
     const speakerLabel = activeTurn?.speaker === 'secondary' ? sShortName : pShortName;
@@ -1172,37 +1318,44 @@ export async function startBrowserRenderJob(params: {
         videoEncoder.configure(videoConfig);
         audioEncoder.configure(audioConfig);
 
-        // Encode 100% of masterAudio (sample-accurate starting at timestamp 0)
+        // Interleave audio and video chunks chronologically so neither queue overflows or drops tail audio
         const left = masterAudio.getChannelData(0);
         const right = masterAudio.numberOfChannels > 1 ? masterAudio.getChannelData(1) : left;
         const chunkFrames = 1024;
-        for (let offset = 0; offset < masterAudio.length; offset += chunkFrames) {
-          if (encodeError) throw encodeError;
-          const count = Math.min(chunkFrames, masterAudio.length - offset);
+        let audioOffset = 0;
+
+        const encodeAudioChunk = () => {
+          const count = Math.min(chunkFrames, masterAudio.length - audioOffset);
+          if (count <= 0) return;
           const planar = new Float32Array(count * 2);
-          planar.set(left.subarray(offset, offset + count), 0);
-          planar.set(right.subarray(offset, offset + count), count);
+          planar.set(left.subarray(audioOffset, audioOffset + count), 0);
+          planar.set(right.subarray(audioOffset, audioOffset + count), count);
           const audioData = new AudioData({
             format: 'f32-planar',
             sampleRate,
             numberOfChannels: 2,
             numberOfFrames: count,
-            timestamp: Math.round((offset / sampleRate) * 1_000_000),
+            timestamp: Math.round((audioOffset / sampleRate) * 1_000_000),
             data: planar,
           });
           audioEncoder.encode(audioData);
           audioData.close();
-          if (audioEncoder.encodeQueueSize > 32) {
-            await new Promise((r) => setTimeout(r, 0));
-          }
-        }
+          audioOffset += count;
+        };
 
-        // Encode all canvas video frames deterministically
         const totalFrames = Math.ceil(totalDurationSec * fps);
         let lastSceneShown = -1;
         for (let f = 0; f < totalFrames; f++) {
           if (encodeError) throw encodeError;
           const tSec = f / fps;
+          const targetAudioSample = Math.min(masterAudio.length, Math.ceil(((f + 1) / fps) * sampleRate));
+          while (audioOffset < targetAudioSample) {
+            encodeAudioChunk();
+            if (audioEncoder.encodeQueueSize > 20) {
+              await new Promise((r) => setTimeout(r, 2));
+            }
+          }
+
           drawFrameAt(tSec);
           const frame = new VideoFrame(canvas, {
             timestamp: Math.round(tSec * 1_000_000),
@@ -1220,11 +1373,19 @@ export async function startBrowserRenderJob(params: {
             }
           }
 
-          if (f % 12 === 0 || videoEncoder.encodeQueueSize > 16) {
+          if (f % 12 === 0 || videoEncoder.encodeQueueSize > 12 || audioEncoder.encodeQueueSize > 16) {
             state.progress = 42 + Math.round((f / Math.max(1, totalFrames)) * 53);
             state.updatedAt = new Date().toISOString();
             onUpdate({ ...state });
-            await new Promise((r) => setTimeout(r, 0));
+            await new Promise((r) => setTimeout(r, 2));
+          }
+        }
+
+        while (audioOffset < masterAudio.length) {
+          if (encodeError) throw encodeError;
+          encodeAudioChunk();
+          if (audioEncoder.encodeQueueSize > 20) {
+            await new Promise((r) => setTimeout(r, 2));
           }
         }
 
@@ -1297,6 +1458,9 @@ export async function startBrowserRenderJob(params: {
     });
 
     drawFrameAt(0);
+    if (audioCtx && audioCtx.state === 'suspended') {
+      await audioCtx.resume().catch(() => {});
+    }
     recorder.start(200);
     if (masterSource && audioCtx) {
       masterSource.start(audioCtx.currentTime + 0.01);
@@ -1330,7 +1494,12 @@ export async function startBrowserRenderJob(params: {
   }
 
   const mp4Url = URL.createObjectURL(videoBlob);
-  const voicePassed = hasOpeningVoice && voiceSuccessCount > 0 && liveAudioRunning && fullRms > 0.002;
+  const voicePassed =
+    hasOpeningVoice &&
+    allScenesHaveAudio &&
+    voiceSuccessCount >= project.scenes.length &&
+    liveAudioRunning &&
+    fullRms > 0.002;
   const qualityReport: QualityReport = {
     overallPassed: voicePassed && videoBlob.size > 0,
     checkedAt: new Date().toISOString(),

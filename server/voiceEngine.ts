@@ -17,6 +17,70 @@ const execFileAsync = promisify(execFile);
 const TTS_CACHE_DIR = path.resolve('/tmp/natton_tts_cache');
 fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
 
+// Purge any incomplete/silent fallback cache files lacking valid .json metadata
+try {
+  for (const file of fs.readdirSync(TTS_CACHE_DIR)) {
+    if (file.endsWith('.mp3') || file.endsWith('.wav')) {
+      const base = file.replace(/\.(mp3|wav)$/, '').replace(/_(en|kn)$/, '');
+      const metaFile = path.join(TTS_CACHE_DIR, `${base}.json`);
+      if (!fs.existsSync(metaFile)) {
+        try {
+          fs.unlinkSync(path.join(TTS_CACHE_DIR, file));
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  }
+} catch {
+  // Ignore startup cache scan errors
+}
+
+// Concurrency limiter so simultaneous scene/turn calls never flood MsEdgeTTS sockets
+const MAX_CONCURRENT_TTS = 2;
+let activeTtsCount = 0;
+const ttsWaitQueue: Array<() => void> = [];
+
+async function withTtsConcurrencySlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeTtsCount >= MAX_CONCURRENT_TTS) {
+    await new Promise<void>((resolve) => ttsWaitQueue.push(resolve));
+  }
+  activeTtsCount += 1;
+  try {
+    return await fn();
+  } finally {
+    activeTtsCount = Math.max(0, activeTtsCount - 1);
+    const next = ttsWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+export function sanitizeSpeechText(raw: string): string {
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')
+    .replace(/&amp;/gi, ' and ')
+    .replace(/&lt;/gi, ' less than ')
+    .replace(/&gt;/gi, ' greater than ')
+    .replace(/&/g, ' and ')
+    .replace(/<=/g, ' less than or equal to ')
+    .replace(/>=/g, ' greater than or equal to ')
+    .replace(/->|=>|→/g, ', then ')
+    .replace(/</g, ' less than ')
+    .replace(/>/g, ' greater than ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[—–]/g, ', ')
+    .replace(/[•·★☆✓✔❓💡🚀🌟✨]/g, ' ')
+    .replace(/[_#*~`^{}[\]|\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || !/[a-zA-Z0-9\u0C80-\u0CFF]/.test(cleaned)) {
+    return 'Let us explore this step together.';
+  }
+  return cleaned;
+}
+
 interface WordTiming {
   text: string;
   startSec: number;
@@ -52,6 +116,14 @@ function pickNeuralVoice(voiceStyle: VoiceStyle, lang: 'en' | 'kn'): string {
     default:
       return 'en-IN-NeerjaNeural';
   }
+}
+
+function getFallbackVoiceList(primary: string, lang: 'en' | 'kn'): string[] {
+  const candidates =
+    lang === 'kn'
+      ? [primary, 'kn-IN-SapnaNeural', 'kn-IN-GaganNeural']
+      : [primary, 'en-IN-NeerjaNeural', 'en-US-JennyNeural', 'en-US-AriaNeural'];
+  return Array.from(new Set(candidates));
 }
 
 function letterToViseme(ch: string): VisemeState {
@@ -123,70 +195,111 @@ function buildFallbackVisemes(text: string, totalDurationSec: number): VisemeEve
   return buildVisemesFromWords(words, totalDurationSec);
 }
 
-async function synthesizeSingleSegment(params: {
+async function synthesizeSingleSegmentOnce(params: {
   text: string;
   voiceName: string;
   ratePct: string;
   mp3Path: string;
-}): Promise<{ words: WordTiming[] }> {
-  const tts = new MsEdgeTTS();
-  try {
-    await tts.setMetadata(params.voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
-      wordBoundaryEnabled: true,
-    });
-
-    const { audioStream, metadataStream } = tts.toStream(params.text, {
-      rate: params.ratePct,
-    });
-
-    const chunks: Buffer[] = [];
-    const words: WordTiming[] = [];
-
-    audioStream.on('data', (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
-
-    metadataStream?.on('data', (raw: Buffer | string) => {
-      try {
-        const parsed = JSON.parse(raw.toString()) as {
-          Metadata?: Array<{
-            Type?: string;
-            Data?: { Offset?: number; Duration?: number; text?: { Text?: string } };
-          }>;
-        };
-        for (const item of parsed.Metadata || []) {
-          if (item.Type === 'WordBoundary' && item.Data) {
-            const startSec = (item.Data.Offset || 0) / 10_000_000;
-            const durSec = Math.max(0.08, (item.Data.Duration || 1_200_000) / 10_000_000);
-            words.push({
-              text: item.Data.text?.Text || '',
-              startSec,
-              endSec: startSec + durSec,
-            });
-          }
-        }
-      } catch {
-        // Ignore partial metadata frames
-      }
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      audioStream.on('end', () => resolve());
-      audioStream.on('error', (err: Error) => reject(err));
-    });
-
-    if (chunks.length === 0) {
-      throw new Error('Empty audio stream returned by TTS.');
-    }
-    fs.writeFileSync(params.mp3Path, Buffer.concat(chunks));
-    return { words };
-  } finally {
+}): Promise<{ words: WordTiming[]; voiceName: string }> {
+  return withTtsConcurrencySlot(async () => {
+    const safeText = sanitizeSpeechText(params.text);
+    const tts = new MsEdgeTTS();
     try {
-      tts.close();
-    } catch {
-      // Ignore close error
+      await tts.setMetadata(params.voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+        wordBoundaryEnabled: true,
+      });
+
+      const { audioStream, metadataStream } = tts.toStream(safeText, {
+        rate: params.ratePct,
+      });
+
+      const chunks: Buffer[] = [];
+      const words: WordTiming[] = [];
+
+      audioStream.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+
+      metadataStream?.on('data', (raw: Buffer | string) => {
+        try {
+          const parsed = JSON.parse(raw.toString()) as {
+            Metadata?: Array<{
+              Type?: string;
+              Data?: { Offset?: number; Duration?: number; text?: { Text?: string } };
+            }>;
+          };
+          for (const item of parsed.Metadata || []) {
+            if (item.Type === 'WordBoundary' && item.Data) {
+              const startSec = (item.Data.Offset || 0) / 10_000_000;
+              const durSec = Math.max(0.08, (item.Data.Duration || 1_200_000) / 10_000_000);
+              words.push({
+                text: item.Data.text?.Text || '',
+                startSec,
+                endSec: startSec + durSec,
+              });
+            }
+          }
+        } catch {
+          // Ignore partial metadata frames
+        }
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('TTS stream timeout')), 18000);
+        audioStream.on('end', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        audioStream.on('error', (err: Error) => {
+          clearTimeout(timeout);
+          reject(err);
+        });
+      });
+
+      if (chunks.length === 0) {
+        throw new Error('Empty audio stream returned by TTS.');
+      }
+      const combinedBuf = Buffer.concat(chunks);
+      if (combinedBuf.length < 512) {
+        throw new Error('Truncated audio stream returned by TTS.');
+      }
+      fs.writeFileSync(params.mp3Path, combinedBuf);
+      return { words, voiceName: params.voiceName };
+    } finally {
+      try {
+        tts.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+  });
+}
+
+async function synthesizeSingleSegment(params: {
+  text: string;
+  voiceName: string;
+  lang: 'en' | 'kn';
+  ratePct: string;
+  mp3Path: string;
+}): Promise<{ words: WordTiming[]; voiceName: string }> {
+  const candidates = getFallbackVoiceList(params.voiceName, params.lang);
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < candidates.length + 1; attempt++) {
+    const chosenVoice = candidates[Math.min(attempt, candidates.length - 1)];
+    try {
+      return await synthesizeSingleSegmentOnce({
+        text: params.text,
+        voiceName: chosenVoice,
+        ratePct: params.ratePct,
+        mp3Path: params.mp3Path,
+      });
+    } catch (err) {
+      lastError = err;
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
     }
   }
+  throw lastError instanceof Error ? lastError : new Error('Neural TTS synthesis failed after retries.');
 }
 
 async function getAudioDurationSec(filePath: string): Promise<number> {
@@ -211,6 +324,7 @@ export async function synthesizeHumanNarration(params: {
     .createHash('sha1')
     .update(
       JSON.stringify({
+        v: 2,
         en: params.narrationEn,
         kn: params.narrationKn,
         language: params.language,
@@ -245,29 +359,35 @@ export async function synthesizeHumanNarration(params: {
     let primaryVoice = pickNeuralVoice(params.voiceStyle, params.language === 'Kannada' ? 'kn' : 'en');
 
     if (params.language === 'Kannada') {
-      const text = params.narrationKn.trim() || params.narrationEn.trim();
+      const hasKn = /[\u0C80-\u0CFF]/.test(params.narrationKn);
+      const text = (hasKn ? params.narrationKn : params.narrationEn).trim();
       const seg = await synthesizeSingleSegment({
         text,
-        voiceName: pickNeuralVoice(params.voiceStyle, 'kn'),
+        voiceName: pickNeuralVoice(params.voiceStyle, hasKn ? 'kn' : 'en'),
+        lang: hasKn ? 'kn' : 'en',
         ratePct,
         mp3Path,
       });
       allWords = seg.words;
+      primaryVoice = seg.voiceName;
     } else if (params.language === 'English + Kannada' && params.narrationKn.trim()) {
       const enMp3 = path.join(TTS_CACHE_DIR, `${cacheKey}_en.mp3`);
       const knMp3 = path.join(TTS_CACHE_DIR, `${cacheKey}_kn.mp3`);
 
       const enSeg = await synthesizeSingleSegment({
-        text: params.narrationEn.trim(),
+        text: params.narrationEn.trim() || params.narrationKn.trim(),
         voiceName: pickNeuralVoice(params.voiceStyle, 'en'),
+        lang: 'en',
         ratePct,
         mp3Path: enMp3,
       });
       const enDur = await getAudioDurationSec(enMp3);
+      primaryVoice = enSeg.voiceName;
 
       const knSeg = await synthesizeSingleSegment({
         text: params.narrationKn.trim(),
         voiceName: pickNeuralVoice(params.voiceStyle, 'kn'),
+        lang: 'kn',
         ratePct,
         mp3Path: knMp3,
       });
@@ -295,12 +415,14 @@ export async function synthesizeHumanNarration(params: {
       ];
     } else {
       const seg = await synthesizeSingleSegment({
-        text: params.narrationEn.trim(),
+        text: params.narrationEn.trim() || params.narrationKn.trim(),
         voiceName: pickNeuralVoice(params.voiceStyle, 'en'),
+        lang: 'en',
         ratePct,
         mp3Path,
       });
       allWords = seg.words;
+      primaryVoice = seg.voiceName;
     }
 
     if (!fs.existsSync(wavPath)) {
@@ -326,8 +448,9 @@ export async function synthesizeHumanNarration(params: {
     );
 
     return { wavPath, mp3Path, durationSec, visemes, voiceName: primaryVoice };
-  } catch {
-    // Offline fallback: clean gentle narration cadence tone so pipeline never fails
+  } catch (err) {
+    console.warn('TTS synthesis failed even after retries:', err instanceof Error ? err.message : err);
+    // Do NOT write metaPath so future renders retry live neural voice cleanly
     const fallbackDur = Math.max(3, Math.round(params.narrationEn.split(/\s+/).length * 0.42));
     await execFileAsync('ffmpeg', [
       '-y',
@@ -354,6 +477,7 @@ export interface DialogueTurnAudioMeta {
   textEn: string;
   textKn: string;
   keyword: string;
+  audioUrl: string;
   visemes: VisemeEvent[];
 }
 
@@ -385,7 +509,7 @@ export async function synthesizeTwoWayDialogue(params: {
 
   const cacheKey = crypto
     .createHash('sha1')
-    .update(JSON.stringify(params))
+    .update(JSON.stringify({ v: 2, ...params }))
     .digest('hex')
     .slice(0, 16);
 
@@ -409,12 +533,14 @@ export async function synthesizeTwoWayDialogue(params: {
 
   const turnOutputs: Array<{
     wavPath: string;
+    audioUrl: string;
     durationSec: number;
     visemes: VisemeEvent[];
     speaker: 'primary' | 'secondary';
     textEn: string;
     textKn: string;
     keyword: string;
+    isRealVoice: boolean;
   }> = [];
 
   for (const t of validTurns) {
@@ -428,16 +554,21 @@ export async function synthesizeTwoWayDialogue(params: {
     });
     turnOutputs.push({
       wavPath: synth.wavPath,
+      audioUrl: `/api/tts/audio/${path.basename(synth.mp3Path)}`,
       durationSec: synth.durationSec,
       visemes: synth.visemes,
       speaker: t.speaker,
       textEn: t.textEn,
       textKn: t.textKn,
       keyword: t.keyword,
+      isRealVoice: synth.voiceName !== 'Local Cadence Fallback',
     });
   }
 
-  const pauseSec = 0.25;
+  const defaultPauseSec = 0.25;
+  const pauseBeforeTurn = (nextIdx: number) =>
+    turnOutputs[nextIdx]?.keyword?.startsWith('ANSWER') ? 0.95 : defaultPauseSec;
+
   if (turnOutputs.length === 1) {
     fs.copyFileSync(turnOutputs[0].wavPath, combinedWav);
   } else {
@@ -452,7 +583,8 @@ export async function synthesizeTwoWayDialogue(params: {
       );
       concatRefs.push(`[t${idx}]`);
       if (idx < turnOutputs.length - 1) {
-        filterNodes.push(`aevalsrc=0:d=${pauseSec}:s=44100:c=stereo[sil${idx}]`);
+        const gap = pauseBeforeTurn(idx + 1);
+        filterNodes.push(`aevalsrc=0:d=${gap}:s=44100:c=stereo[sil${idx}]`);
         concatRefs.push(`[sil${idx}]`);
       }
     });
@@ -495,6 +627,7 @@ export async function synthesizeTwoWayDialogue(params: {
       textEn: t.textEn,
       textKn: t.textKn,
       keyword: t.keyword,
+      audioUrl: t.audioUrl,
       visemes: shiftedVisemes,
     });
 
@@ -508,22 +641,25 @@ export async function synthesizeTwoWayDialogue(params: {
 
     cursor = endSec;
     if (i < turnOutputs.length - 1) {
-      primaryVisemes.push({ startSec: cursor, endSec: cursor + pauseSec, viseme: 'smile' });
-      secondaryVisemes.push({ startSec: cursor, endSec: cursor + pauseSec, viseme: 'smile' });
-      cursor += pauseSec;
+      const gap = pauseBeforeTurn(i + 1);
+      primaryVisemes.push({ startSec: cursor, endSec: cursor + gap, viseme: 'smile' });
+      secondaryVisemes.push({ startSec: cursor, endSec: cursor + gap, viseme: 'smile' });
+      cursor += gap;
     }
   }
 
-  fs.writeFileSync(
-    combinedMeta,
-    JSON.stringify({
-      durationSec: totalDurationSec,
-      turns: turnsMeta,
-      primaryVisemes,
-      secondaryVisemes,
-    }),
-    'utf8'
-  );
+  if (turnOutputs.every((t) => t.isRealVoice)) {
+    fs.writeFileSync(
+      combinedMeta,
+      JSON.stringify({
+        durationSec: totalDurationSec,
+        turns: turnsMeta,
+        primaryVisemes,
+        secondaryVisemes,
+      }),
+      'utf8'
+    );
+  }
 
   return {
     wavPath: combinedWav,

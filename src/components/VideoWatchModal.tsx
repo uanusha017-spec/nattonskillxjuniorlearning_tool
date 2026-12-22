@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Edit3, RefreshCw, X } from 'lucide-react';
+import { Edit3, FileText, Presentation, RefreshCw, X } from 'lucide-react';
 import { generateSingleThumbnailDataUrl } from '../lib/thumbnailGenerator.ts';
 import type {
   BrandSettings,
@@ -18,6 +18,7 @@ interface Props {
   onClose: () => void;
   onOpenTimeline: () => void;
   onPrepareMp4: () => void;
+  onDownloadStudyPack?: (format: 'pptx' | 'pdf') => void;
 }
 
 export const VideoWatchModal: React.FC<Props> = ({
@@ -29,6 +30,7 @@ export const VideoWatchModal: React.FC<Props> = ({
   onClose,
   onOpenTimeline,
   onPrepareMp4,
+  onDownloadStudyPack,
 }) => {
   const [sceneIdx, setSceneIdx] = useState(0);
   const [fallbackThumb, setFallbackThumb] = useState('');
@@ -59,7 +61,7 @@ export const VideoWatchModal: React.FC<Props> = ({
       aria-modal="true"
       aria-label={`Watch ${project.name}`}
     >
-      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xl my-auto max-h-[95vh] flex flex-col">
+      <div className="w-full max-w-5xl bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xl my-auto max-h-[95vh] flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200 bg-[#F5FAFD] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3 className="font-display text-sm sm:text-base font-bold text-[#071B4D] truncate">
@@ -101,6 +103,32 @@ export const VideoWatchModal: React.FC<Props> = ({
             </button>
           </div>
         </div>
+
+        {(mp4Ready || project.status === 'Completed') && onDownloadStudyPack && (
+          <div className="px-4 py-2 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <span className="text-[11px] font-medium text-slate-600">
+              After completing the video — download Study Deck (same content + fresh Quiz, Fill-in-the-Blanks &amp; Activity):
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onDownloadStudyPack('pptx')}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8]"
+              >
+                <Presentation className="w-3.5 h-3.5" />
+                Download Study PPT (.pptx)
+              </button>
+              <button
+                type="button"
+                onClick={() => onDownloadStudyPack('pdf')}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C]"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#25B9E6]" />
+                Download Study PDF (.pdf)
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="overflow-y-auto p-3 sm:p-4">
           <StagePreviewPlayer

@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
   Loader2,
+  Maximize2,
   MessageCircle,
   Mic,
   MicOff,
@@ -11,11 +12,24 @@ import {
   RotateCcw,
   Send,
   Share2,
+  SkipBack,
+  SkipForward,
+  Subtitles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
 import { downloadVideoMp4, shareVideoMp4 } from '../lib/downloadVideo.ts';
+import {
+  deriveChalkboardSlide,
+  getChikuEmotionAssetUrl,
+  getChikuEmotionForSection,
+  getPoseAssetUrl,
+  getPoseForSection,
+  getPoseMouthAnchor,
+  getSecondaryPoseForSection,
+  resolveEnvironmentUrl,
+} from '../lib/mascotHelper.ts';
 import { generateInteractiveCharacterReply } from '../lib/promptEngine.ts';
 import type {
   BrandSettings,
@@ -70,27 +84,7 @@ interface LiveReplyState {
 }
 
 function getDefaultAnchor(char: CharacterProfile): MouthAnchor {
-  if (char.mouthAnchor) return char.mouthAnchor;
-  if (char.roleType === 'Friendly AI Robot' || char.isMascot) {
-    return {
-      xRatio: 0.5,
-      yRatio: 0.332,
-      wRatio: 0.145,
-      hRatio: 0.07,
-      style: 'robot',
-      skinColor: '#071B46',
-      lipColor: '#3CF2FF',
-    };
-  }
-  return {
-    xRatio: 0.503,
-    yRatio: 0.35,
-    wRatio: 0.13,
-    hRatio: 0.06,
-    style: 'human',
-    skinColor: '#D68D6D',
-    lipColor: '#B5574E',
-  };
+  return getPoseMouthAnchor(char, 'stand');
 }
 
 const MouthOverlaySvg: React.FC<{
@@ -226,15 +220,22 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   );
   const [isPlaying, setIsPlaying] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [audioReadyCount, setAudioReadyCount] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
+
+  // Sequential Teacher -> Student entrance state
+  const [teacherEntered, setTeacherEntered] = useState(false);
+  const [studentEntered, setStudentEntered] = useState(false);
 
   const [primaryViseme, setPrimaryViseme] = useState<VisemeState>('smile');
   const [secondaryViseme, setSecondaryViseme] = useState<VisemeState>('smile');
   const [primaryBobPx, setPrimaryBobPx] = useState<number>(0);
   const [secondaryBobPx, setSecondaryBobPx] = useState<number>(0);
   const [activeTurn, setActiveTurn] = useState<TurnAudioSegment | null>(null);
+  const [sceneElapsedSec, setSceneElapsedSec] = useState<number>(0);
 
   // Two-Way Live Interactive Q&A State
   const [chatInput, setChatInput] = useState('');
@@ -242,6 +243,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   const [isListening, setIsListening] = useState(false);
   const [liveReply, setLiveReply] = useState<LiveReplyState | null>(null);
 
+  const playerViewportRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioSceneKeyRef = useRef<string>('');
@@ -256,6 +258,18 @@ export const StagePreviewPlayer: React.FC<Props> = ({
 
   const currentScene = project.scenes[activeSceneIndex] || project.scenes[0];
   const hasSecondary = Boolean(project.twoWayDialogueEnabled && secondaryCharacter);
+
+  // Sequential entrance animation: Teacher enters first (60ms), then Student enters second (780ms), both staying on same screen
+  useEffect(() => {
+    setTeacherEntered(false);
+    setStudentEntered(false);
+    const t1 = window.setTimeout(() => setTeacherEntered(true), 60);
+    const t2 = window.setTimeout(() => setStudentEntered(true), 780);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [activeSceneIndex, project.id]);
 
   const sceneCacheKey = useCallback(
     (scene: SceneItem) =>
@@ -314,7 +328,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     async (scene: SceneItem): Promise<CachedSceneAudio> => {
       const key = sceneCacheKey(scene);
       const cached = ttsCacheRef.current.get(key);
-      if (cached) return cached;
+      if (cached && cached.mode === 'server') return cached;
 
       try {
         if (hasSecondary && scene.dialogueTurns && scene.dialogueTurns.length > 0 && secondaryCharacter) {
@@ -448,16 +462,31 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     setSecondaryBobPx(0);
   };
 
-  const hardStopAudio = useCallback(() => {
+  const getPersistentAudio = useCallback((): HTMLAudioElement | null => {
+    if (typeof Audio === 'undefined') return null;
+    if (!audioRef.current) {
+      const el = new Audio();
+      el.preload = 'auto';
+      audioRef.current = el;
+    }
+    return audioRef.current;
+  }, []);
+
+  const hardStopAudio = useCallback((clearSource = false) => {
     stopSyncRaf();
     if (timerRef.current) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     if (audioRef.current) {
+      audioRef.current.onplay = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
-      audioRef.current.src = '';
-      audioRef.current = null;
+      if (clearSource) {
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
+      }
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -485,6 +514,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     setPrimaryBobPx(pv !== 'smile' ? Math.sin(t * 11) * 2.5 : 0);
     setSecondaryBobPx(sv !== 'smile' ? Math.sin(t * 11) * 2.5 : 0);
     setActiveTurn(turnMatch);
+    setSceneElapsedSec(t);
 
     if (!audio.paused && !audio.ended) {
       rafRef.current = window.requestAnimationFrame(syncLipFrame);
@@ -547,13 +577,14 @@ export const StagePreviewPlayer: React.FC<Props> = ({
         utt.lang = project.language === 'Kannada' ? 'kn-IN' : 'en-IN';
         utt.volume = voiceEnabled ? 1 : 0;
         utt.pitch = turn.speaker === 'secondary' ? 1.15 : 1.02;
-        utt.rate = project.ageGroup === '4-6' ? 0.92 : 0.98;
+        utt.rate = (project.ageGroup === '4-6' ? 0.92 : 0.98) * playbackSpeed;
 
         let tick = 0;
         stopSyncRaf();
         browserLipIntervalRef.current = window.setInterval(() => {
           if (isCancelled() || browserPausedRef.current) return;
           tick += 1;
+          setSceneElapsedSec((prev) => prev + 0.125);
           const v = visemeCycle[tick % visemeCycle.length];
           const bob = Math.sin(tick * 1.3) * 2.5;
           if (turn.speaker === 'secondary') {
@@ -577,23 +608,35 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           else setPrimaryViseme(v);
         };
 
-        utt.onend = () => {
+        let resumeTimer: number | null = window.setInterval(() => {
+          if (isCancelled()) {
+            if (resumeTimer) window.clearInterval(resumeTimer);
+            return;
+          }
+          if (!browserPausedRef.current && synth.paused) {
+            synth.resume();
+          }
+        }, 4000);
+
+        const finishTurn = () => {
+          if (resumeTimer) {
+            window.clearInterval(resumeTimer);
+            resumeTimer = null;
+          }
           stopSyncRaf();
           resetMouths();
           speakIndex(idx + 1);
         };
-        utt.onerror = () => {
-          stopSyncRaf();
-          resetMouths();
-          speakIndex(idx + 1);
-        };
+
+        utt.onend = finishTurn;
+        utt.onerror = finishTurn;
 
         synth.speak(utt);
       };
 
       speakIndex(0);
     },
-    [project.ageGroup, project.language, project.voiceStyle, secondaryCharacter, voiceEnabled]
+    [playbackSpeed, project.ageGroup, project.language, project.voiceStyle, secondaryCharacter, voiceEnabled]
   );
 
   // Playback controller supporting instant Play, true Pause/Resume, and automatic scene advance
@@ -620,6 +663,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     if (!currentScene) return;
     let cancelled = false;
     setLiveReply(null);
+    setSceneElapsedSec(0);
 
     const advanceToNext = () => {
       if (cancelled) return;
@@ -686,9 +730,16 @@ export const StagePreviewPlayer: React.FC<Props> = ({
         secondaryVisemesRef.current = data.secondaryVisemes;
         turnsRef.current = data.turns;
 
-        const audio = new Audio(data.audioUrl);
+        const audio = getPersistentAudio();
+        if (!audio) {
+          loadedAudioSceneKeyRef.current = `browser_${targetKey}`;
+          speakBrowserTurns(data.turns, () => cancelled, advanceToNext);
+          return;
+        }
+        audio.src = data.audioUrl;
+        audio.currentTime = 0;
         audio.muted = !voiceEnabled;
-        audioRef.current = audio;
+        audio.playbackRate = playbackSpeed;
         loadedAudioSceneKeyRef.current = targetKey;
 
         audio.onplay = () => {
@@ -735,6 +786,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
     speakBrowserTurns,
     sceneCacheKey,
     hardStopAudio,
+    getPersistentAudio,
     syncLipFrame,
     onSelectScene,
   ]);
@@ -742,15 +794,17 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = !voiceEnabled;
+      audioRef.current.playbackRate = playbackSpeed;
     }
     if (videoRef.current) {
       videoRef.current.muted = !voiceEnabled;
+      videoRef.current.playbackRate = playbackSpeed;
     }
-  }, [voiceEnabled]);
+  }, [voiceEnabled, playbackSpeed]);
 
   useEffect(() => {
     return () => {
-      hardStopAudio();
+      hardStopAudio(true);
     };
   }, [hardStopAudio]);
 
@@ -827,20 +881,25 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       if (data.audioUrl && data.visemes) {
         primaryVisemesRef.current = data.visemes;
         secondaryVisemesRef.current = [];
-        const audio = new Audio(data.audioUrl);
-        audio.muted = !voiceEnabled;
-        audioRef.current = audio;
-        loadedAudioSceneKeyRef.current = `live_${Date.now()}`;
+        const audio = getPersistentAudio();
+        if (audio) {
+          audio.src = data.audioUrl;
+          audio.currentTime = 0;
+          audio.muted = !voiceEnabled;
+          loadedAudioSceneKeyRef.current = `live_${Date.now()}`;
 
-        audio.onplay = () => {
-          stopSyncRaf();
-          rafRef.current = window.requestAnimationFrame(syncLipFrame);
-        };
-        audio.onended = () => {
-          stopSyncRaf();
-          resetMouths();
-        };
-        await audio.play();
+          audio.onplay = () => {
+            stopSyncRaf();
+            rafRef.current = window.requestAnimationFrame(syncLipFrame);
+          };
+          audio.onended = () => {
+            stopSyncRaf();
+            resetMouths();
+          };
+          await audio.play();
+        } else {
+          speakBrowserTurns([turnObj], () => false, () => {});
+        }
       } else {
         speakBrowserTurns([turnObj], () => false, () => {});
       }
@@ -911,6 +970,15 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       }
       return;
     }
+    if (!isPlaying) {
+      const audio = getPersistentAudio();
+      if (audio && !audio.getAttribute('src')) {
+        // Synchronously unlock persistent HTMLAudioElement inside user gesture so Scene 2..N play unblocked
+        audio.src =
+          'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        void audio.play().catch(() => {});
+      }
+    }
     setIsPlaying((prev) => !prev);
   };
 
@@ -930,14 +998,69 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           ? 'bottom-28 right-3'
           : 'top-3 right-3';
 
-  const mouthAnchorPrimary = getDefaultAnchor(character);
-  const mouthAnchorSecondary = secondaryCharacter ? getDefaultAnchor(secondaryCharacter) : null;
+  const activePose = currentScene
+    ? getPoseForSection(currentScene.sectionType, currentScene.order)
+    : 'stand';
+  const secondaryPose = currentScene
+    ? getSecondaryPoseForSection(currentScene.sectionType, currentScene.order)
+    : 'stand';
+  const primaryPoseUrl = currentScene ? getPoseAssetUrl(character, activePose) : character.referenceImage;
+  const secondaryPoseUrl =
+    secondaryCharacter && currentScene
+      ? getPoseAssetUrl(secondaryCharacter, secondaryPose)
+      : secondaryCharacter?.referenceImage || '';
+
+  const mouthAnchorPrimary = currentScene
+    ? getPoseMouthAnchor(character, activePose)
+    : getDefaultAnchor(character);
+  const mouthAnchorSecondary =
+    secondaryCharacter && currentScene
+      ? getPoseMouthAnchor(secondaryCharacter, secondaryPose)
+      : secondaryCharacter
+        ? getDefaultAnchor(secondaryCharacter)
+        : null;
+
+  const activeTurnIdx = activeTurn
+    ? turnsRef.current.findIndex(
+        (t) => t.startSec === activeTurn.startSec && t.keyword === activeTurn.keyword
+      )
+    : -1;
+  const answerTurnStart = turnsRef.current[2]?.startSec;
+  const shouldRevealQuizAnswer =
+    !isPlaying ||
+    activeTurnIdx >= 2 ||
+    Boolean(activeTurn?.keyword?.startsWith('ANSWER')) ||
+    (typeof answerTurnStart === 'number' && sceneElapsedSec >= answerTurnStart);
+
+  const chalkboardSlide = currentScene
+    ? deriveChalkboardSlide(currentScene, project.topic || project.name, {
+        revealAnswer: shouldRevealQuizAnswer,
+      })
+    : null;
+  const chikuEmotionUrl = currentScene
+    ? getChikuEmotionAssetUrl(
+        chalkboardSlide?.answerRevealed
+          ? 'check'
+          : getChikuEmotionForSection(currentScene.sectionType)
+      )
+    : '/assets/mascot/chiku_emo_happy.png';
+  const boardProgress = currentScene
+    ? Math.min(1, sceneElapsedSec / Math.max(4, currentScene.durationSec || 6))
+    : 0;
+  const activeBoardNodeIdx = chalkboardSlide
+    ? chalkboardSlide.answerRevealed
+      ? chalkboardSlide.nodes.length - 1
+      : Math.min(
+          chalkboardSlide.nodes.length - 1,
+          Math.floor(boardProgress * chalkboardSlide.nodes.length)
+        )
+    : 0;
 
   const activeSpeakerName = liveReply
     ? liveReply.speakerName
     : activeTurn?.speaker === 'secondary' && secondaryCharacter
-      ? secondaryCharacter.name
-      : character.name;
+      ? `${secondaryCharacter.name} · Student`
+      : `${character.name} · Teacher`;
 
   const subtitleEn = liveReply
     ? liveReply.replyEn
@@ -953,6 +1076,40 @@ export const StagePreviewPlayer: React.FC<Props> = ({
 
   const allVoiceReady = audioReadyCount >= project.scenes.length && project.scenes.length > 0;
   const mp4Ready = renderJob?.status === 'Completed' && Boolean(renderJob.mp4Url);
+
+  const chapterTimeline = useMemo(() => {
+    let acc = 0;
+    const total = project.scenes.reduce((sum, sc) => sum + Math.max(3, sc.durationSec || 6), 0);
+    const items = project.scenes.map((sc, idx) => {
+      const dur = Math.max(3, sc.durationSec || 6);
+      const start = acc;
+      acc += dur;
+      return { idx, scene: sc, start, dur, end: acc };
+    });
+    return { items, total: Math.max(1, total) };
+  }, [project.scenes]);
+
+  const currentChapterOffset = chapterTimeline.items[activeSceneIndex]?.start || 0;
+  const overallElapsedSec = Math.min(
+    chapterTimeline.total,
+    currentChapterOffset + sceneElapsedSec
+  );
+
+  const formatClock = (sec: number) => {
+    const whole = Math.max(0, Math.floor(sec));
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleToggleFullscreen = () => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else if (playerViewportRef.current?.requestFullscreen) {
+      void playerViewportRef.current.requestFullscreen().catch(() => {});
+    }
+  };
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1020,7 +1177,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
       </div>
 
       {/* Viewport */}
-      <div className="p-2.5 sm:p-4 bg-[#071B4D]">
+      <div ref={playerViewportRef} className="p-2 sm:p-3 bg-[#051236]">
         {viewMode === 'mp4' && renderJob?.mp4Url ? (
           <div className={`${stageAspectClass} bg-black rounded-lg overflow-hidden flex items-center justify-center`}>
             <video
@@ -1043,42 +1200,120 @@ export const StagePreviewPlayer: React.FC<Props> = ({
             {currentScene && (
               <>
                 <img
-                  src={currentScene.environmentImage}
+                  src={resolveEnvironmentUrl(currentScene.environmentImage)}
                   alt={currentScene.title}
                   referrerPolicy="no-referrer"
                   className="absolute inset-0 w-full h-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#071B4D]/92 via-[#071B4D]/25 to-[#071B4D]/65" />
+                <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#071B4D]/82 to-transparent pointer-events-none" />
+                <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-[#071B4D]/95 via-[#071B4D]/45 to-transparent pointer-events-none" />
 
-                {/* Top Scene Info */}
-                <div className="absolute top-0 inset-x-0 px-4 py-2.5 flex items-center justify-between text-white">
-                  <div>
-                    <p className="text-[11px] font-medium text-[#25B9E6]">
+                {/* Top Online Recorded Class Broadcast Bar */}
+                <div className="absolute top-0 inset-x-0 px-3 sm:px-4 py-2 flex items-center justify-between text-white z-20 gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-[11px] font-bold text-[#5EEAD4] truncate">
                       {liveReply
                         ? `Live Two-Way Reply · "${liveReply.question.slice(0, 42)}"`
-                        : `Scene ${currentScene.order} of ${project.scenes.length} · ${currentScene.sectionType}`}
+                        : `NATTON SkillX Junior · Online Recorded Class · Lesson ${currentScene.order}/${project.scenes.length}`}
                     </p>
-                    <p className="text-xs font-semibold truncate max-w-[260px] sm:max-w-md">
+                    <p className="text-xs sm:text-sm font-bold truncate max-w-[240px] sm:max-w-lg drop-shadow">
                       {currentScene.title}
                     </p>
                   </div>
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-[#071B4D]/85 border border-[#25B9E6]/50 text-[10px] font-bold tracking-wide text-white shrink-0">
+                    RECORDED CLASS · {currentScene.sectionType.toUpperCase()}
+                  </span>
                 </div>
 
                 {/* Watermark */}
                 {project.watermarkEnabled && (
                   <div
-                    className={`absolute ${watermarkPosClass} bg-white/90 rounded-md px-2 py-1 pointer-events-none`}
+                    className={`hidden sm:block absolute ${watermarkPosClass} bg-white/95 rounded-md px-2 py-1 pointer-events-none z-20 shadow-xs`}
                   >
                     <img
                       src={NATTON_BRAND_LOGO_URL}
                       alt="Watermark"
                       referrerPolicy="no-referrer"
-                      className="h-5 w-auto object-contain"
+                      className="h-4 sm:h-5 w-auto object-contain"
                     />
                   </div>
                 )}
 
-                {/* Primary Cartoon Host with Live YouTube Speech Bubble & Lip-Sync */}
+                {/* Enlarged Online Class Presentation Board Flanked by Teacher (Left) & Student (Right) */}
+                {chalkboardSlide && (
+                  <div
+                    className={
+                      project.aspectRatio === '16:9'
+                        ? 'absolute left-[22%] right-[22%] top-[11%] bottom-[26%] bg-[#164A34]/95 border-[3px] border-[#C97B36] rounded-xl px-2.5 sm:px-3.5 py-2 shadow-xl flex flex-col justify-between overflow-hidden z-10'
+                        : 'absolute top-[11.5%] inset-x-3 sm:inset-x-5 bg-[#164A34]/95 border-[3px] border-[#C97B36] rounded-xl px-3 py-2.5 shadow-xl flex flex-col gap-1.5 z-10'
+                    }
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[8px] sm:text-[10px] font-bold tracking-wider text-[#FDE047] uppercase truncate">
+                          {chalkboardSlide.headerTag}
+                        </p>
+                        <h4 className="text-[11px] sm:text-sm font-extrabold text-white leading-tight truncate">
+                          {chalkboardSlide.boardTitle}
+                        </h4>
+                      </div>
+                      <img
+                        src={chikuEmotionUrl}
+                        alt="Lesson Expression"
+                        className="w-6 h-6 sm:w-8 sm:h-8 object-contain shrink-0 rounded-md bg-white/10 p-0.5"
+                      />
+                    </div>
+
+                    <div
+                      className={`grid gap-1 sm:gap-2 ${
+                        chalkboardSlide.nodes.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+                      }`}
+                    >
+                      {chalkboardSlide.nodes.map((node, nIdx) => {
+                        const isHighlighted = !isPlaying || nIdx <= activeBoardNodeIdx;
+                        const isCurrentStep = isPlaying && nIdx === activeBoardNodeIdx;
+                        return (
+                          <div
+                            key={`${node.badge}-${nIdx}`}
+                            className={`rounded-md border px-1.5 sm:px-2 py-1 sm:py-1.5 transition-all duration-300 ${
+                              isCurrentStep
+                                ? 'bg-[#0F3725] border-[#FDE047] shadow-sm scale-[1.02]'
+                                : isHighlighted
+                                  ? 'bg-white/10 border-white/30'
+                                  : 'bg-white/5 border-white/15 opacity-60'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1 mb-0.5">
+                              <span
+                                className={`inline-flex items-center justify-center w-3.5 h-3.5 sm:w-4 sm:h-4 rounded text-[8px] sm:text-[9px] font-extrabold shrink-0 ${
+                                  isCurrentStep
+                                    ? 'bg-[#FDE047] text-[#0F3725]'
+                                    : 'bg-[#38BDF8] text-[#071B4D]'
+                                }`}
+                              >
+                                {node.badge}
+                              </span>
+                              <span className="text-[8px] sm:text-[10.5px] font-bold text-[#FDE047] truncate">
+                                {node.heading}
+                              </span>
+                            </div>
+                            <p className="text-[7.5px] sm:text-[10px] text-white/95 leading-tight line-clamp-2 sm:line-clamp-3">
+                              {node.detail}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between bg-black/25 rounded px-2 py-1 border border-white/15">
+                      <span className="text-[8px] sm:text-[10px] font-bold tracking-wide text-[#5EEAD4] truncate">
+                        {chalkboardSlide.takeawayLine}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Teacher Mascot — Enters Screen First (0.06s) */}
                 {(() => {
                   const isPrimarySpeaking = Boolean(
                     isPlaying && (liveReply || activeTurn?.speaker !== 'secondary')
@@ -1087,149 +1322,218 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   return (
                     <div
                       style={{
-                        transform: `translateY(${primaryBobPx}px) scale(${
-                          isPrimarySpeaking ? 1.06 : hasSecondary && activeTurn?.speaker === 'secondary' ? 0.94 : 1
-                        }) rotate(${isPrimarySpeaking ? (primaryBobPx * 0.6).toFixed(2) : 0}deg)`,
+                        transform: `translateX(${teacherEntered ? '0px' : '-140px'}) translateY(${primaryBobPx}px) scale(${
+                          isPrimarySpeaking ? 1.05 : hasSecondary && activeTurn?.speaker === 'secondary' ? 0.96 : 1
+                        })`,
                       }}
-                      className={`absolute ${
+                      className={`absolute z-10 flex items-end justify-center transition-all duration-700 ease-out ${
+                        teacherEntered ? 'opacity-100' : 'opacity-0'
+                      } ${
                         hasSecondary
                           ? project.aspectRatio === '9:16'
-                            ? 'left-2.5 bottom-28 sm:left-3 sm:bottom-32 w-20 h-20 sm:w-28 sm:h-28'
-                            : 'left-3 bottom-24 sm:left-5 sm:bottom-28 w-20 h-20 sm:w-32 sm:h-32 md:w-36 md:h-36'
+                            ? 'left-2 bottom-[25%] h-[34%] sm:h-[36%]'
+                            : 'left-2 sm:left-4 bottom-[23%] h-[46%] sm:h-[52%]'
                           : project.aspectRatio === '9:16'
-                            ? 'left-1/2 -translate-x-1/2 bottom-28 sm:bottom-36 w-28 h-28 sm:w-40 sm:h-40'
-                            : 'left-3 bottom-24 sm:left-6 sm:bottom-28 w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40'
-                      } transition-all duration-150`}
+                            ? 'left-1/2 -translate-x-1/2 bottom-[25%] h-[38%] sm:h-[42%]'
+                            : 'left-3 sm:left-6 bottom-[23%] h-[48%] sm:h-[54%]'
+                      }`}
                     >
                       {isPrimarySpeaking && (
-                        <div className="absolute -top-8 sm:-top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white border-2 border-[#25B9E6] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10 max-w-[120px] sm:max-w-none">
-                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D] truncate">{shortPrimary}</span>
+                        <div className="absolute -top-7 sm:-top-8 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-white border-2 border-[#25B9E6] shadow-md flex items-center gap-1.5 whitespace-nowrap z-20">
+                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D]">
+                            {shortPrimary} · Teacher
+                          </span>
                           <span className="inline-flex items-end gap-0.5 h-3 shrink-0">
-                            <span className="w-0.5 h-2 bg-[#25B9E6] animate-pulse rounded-full" />
-                            <span className="w-0.5 h-3 bg-[#25B9E6] animate-pulse rounded-full" />
-                            <span className="w-0.5 h-1.5 bg-[#25B9E6] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-2 bg-[#25B9E6]" />
+                            <span className="w-0.5 h-3 bg-[#25B9E6]" />
+                            <span className="w-0.5 h-1.5 bg-[#25B9E6]" />
                           </span>
                         </div>
                       )}
-                      <div
-                        className={`relative w-full h-full rounded-full overflow-hidden border-[3px] shadow-xl ${
-                          isPrimarySpeaking
-                            ? 'border-[#25B9E6] ring-4 ring-[#25B9E6]/35'
-                            : 'border-white/55 opacity-92'
-                        } bg-[#0B245C]`}
-                      >
+                      <div className="relative h-full w-auto inline-block drop-shadow-[0_10px_14px_rgba(7,27,77,0.38)]">
                         <img
-                          src={character.referenceImage}
+                          src={primaryPoseUrl}
                           alt={character.name}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className="h-full w-auto max-w-none object-contain object-bottom block select-none"
                         />
                         <MouthOverlaySvg
                           viseme={primaryViseme}
                           anchor={mouthAnchorPrimary}
-                          maskSuffix={`p-${character.id}`}
+                          maskSuffix={`p-${character.id}-${activePose}`}
                         />
                       </div>
                     </div>
                   );
                 })()}
 
-                {/* Secondary Co-Host Cartoon Character with Two-Way Live Lip-Sync */}
+                {/* Student Mascot — Enters Screen Second (0.78s), Stays on Same Screen With Teacher */}
                 {hasSecondary && secondaryCharacter && mouthAnchorSecondary && (() => {
                   const isSecondarySpeaking = Boolean(
                     isPlaying && !liveReply && activeTurn?.speaker === 'secondary'
                   );
                   const shortSecondary = secondaryCharacter.name.split('(')[0].trim();
+                  const shouldMirrorRight = secondaryPose === 'point' || secondaryPose === 'run';
                   return (
                     <div
                       style={{
-                        transform: `translateY(${secondaryBobPx}px) scale(${
-                          isSecondarySpeaking ? 1.06 : activeTurn?.speaker === 'primary' ? 0.94 : 1
-                        }) rotate(${isSecondarySpeaking ? (secondaryBobPx * 0.6).toFixed(2) : 0}deg)`,
+                        transform: `translateX(${studentEntered ? '0px' : '140px'}) translateY(${secondaryBobPx}px) scale(${
+                          isSecondarySpeaking ? 1.05 : activeTurn?.speaker === 'primary' ? 0.96 : 1
+                        })`,
                       }}
-                      className={`absolute ${
+                      className={`absolute z-10 flex items-end justify-center transition-all duration-700 ease-out ${
+                        studentEntered ? 'opacity-100' : 'opacity-0'
+                      } ${
                         project.aspectRatio === '9:16'
-                          ? 'right-2.5 bottom-28 sm:right-3 sm:bottom-32 w-20 h-20 sm:w-28 sm:h-28'
-                          : 'right-3 bottom-24 sm:right-5 sm:bottom-28 w-20 h-20 sm:w-32 sm:h-32 md:w-36 md:h-36'
-                      } transition-all duration-150`}
+                          ? 'right-2 bottom-[25%] h-[34%] sm:h-[36%]'
+                          : 'right-2 sm:right-4 bottom-[23%] h-[46%] sm:h-[52%]'
+                      }`}
                     >
                       {isSecondarySpeaking && (
-                        <div className="absolute -top-8 sm:-top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white border-2 border-[#F47B32] shadow-md flex items-center gap-1.5 whitespace-nowrap z-10 max-w-[120px] sm:max-w-none">
-                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D] truncate">{shortSecondary}</span>
+                        <div className="absolute -top-7 sm:-top-8 left-1/2 -translate-x-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-white border-2 border-[#F47B32] shadow-md flex items-center gap-1.5 whitespace-nowrap z-20">
+                          <span className="text-[10px] sm:text-[11px] font-bold text-[#071B4D]">
+                            {shortSecondary} · Student
+                          </span>
                           <span className="inline-flex items-end gap-0.5 h-3 shrink-0">
-                            <span className="w-0.5 h-2 bg-[#F47B32] animate-pulse rounded-full" />
-                            <span className="w-0.5 h-3 bg-[#F47B32] animate-pulse rounded-full" />
-                            <span className="w-0.5 h-1.5 bg-[#F47B32] animate-pulse rounded-full" />
+                            <span className="w-0.5 h-2 bg-[#F47B32]" />
+                            <span className="w-0.5 h-3 bg-[#F47B32]" />
+                            <span className="w-0.5 h-1.5 bg-[#F47B32]" />
                           </span>
                         </div>
                       )}
                       <div
-                        className={`relative w-full h-full rounded-full overflow-hidden border-[3px] shadow-xl ${
-                          isSecondarySpeaking
-                            ? 'border-[#F47B32] ring-4 ring-[#F47B32]/35'
-                            : 'border-white/55 opacity-92'
-                        } bg-[#0B245C]`}
+                        className={`relative h-full w-auto inline-block drop-shadow-[0_10px_14px_rgba(7,27,77,0.38)] ${
+                          shouldMirrorRight ? '-scale-x-100' : ''
+                        }`}
                       >
                         <img
-                          src={secondaryCharacter.referenceImage}
+                          src={secondaryPoseUrl}
                           alt={secondaryCharacter.name}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className="h-full w-auto max-w-none object-contain object-bottom block select-none"
                         />
                         <MouthOverlaySvg
                           viseme={secondaryViseme}
                           anchor={mouthAnchorSecondary}
-                          maskSuffix={`s-${secondaryCharacter.id}`}
+                          maskSuffix={`s-${secondaryCharacter.id}-${secondaryPose}`}
                         />
                       </div>
                     </div>
                   );
                 })()}
 
-                {/* Branded Subtitle Area */}
-                <div className="absolute bottom-0 inset-x-0 bg-[#071B4D]/95 border-t-2 border-[#25B9E6] px-4 py-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[11px] font-bold tracking-wide text-[#F47B32]">
-                      {subtitleKeyword}
-                    </span>
-                    <span className="text-[11px] text-[#20C5D8]">·</span>
-                    <span className="text-[11px] font-semibold text-white">{activeSpeakerName}</span>
+                {/* Lower-Third Subtitles (Toggleable via CC button) */}
+                {captionsEnabled && (
+                  <div className="absolute bottom-0 inset-x-0 bg-[#071B4D]/95 border-t-2 border-[#25B9E6] px-3 sm:px-4 py-2 sm:py-2.5 z-20">
+                    <div className="flex items-center gap-2 mb-0.5">
+                      <span className="text-[10px] sm:text-[11px] font-bold tracking-wide text-[#F47B32]">
+                        {subtitleKeyword}
+                      </span>
+                      <span className="text-[11px] text-[#20C5D8]">·</span>
+                      <span className="text-[10px] sm:text-[11px] font-semibold text-white">
+                        {activeSpeakerName}
+                      </span>
+                    </div>
+                    {project.language !== 'Kannada' && (
+                      <p className="text-xs sm:text-sm font-semibold text-white leading-snug line-clamp-2">
+                        {subtitleEn}
+                      </p>
+                    )}
+                    {project.language !== 'English' && subtitleKn && (
+                      <p className="text-[11px] sm:text-xs font-medium text-[#25B9E6] mt-0.5 leading-snug line-clamp-2">
+                        {subtitleKn}
+                      </p>
+                    )}
                   </div>
-                  {project.language !== 'Kannada' && (
-                    <p className="text-sm sm:text-base font-semibold text-white leading-snug">
-                      {subtitleEn}
-                    </p>
-                  )}
-                  {project.language !== 'English' && subtitleKn && (
-                    <p className="text-xs sm:text-sm font-medium text-[#25B9E6] mt-1 leading-snug">
-                      {subtitleKn}
-                    </p>
-                  )}
-                  {currentScene.sectionType === 'Call to Action' && !liveReply && brandSettings.contactInfo && (
-                    <p className="text-[11px] font-medium text-[#20C5D8] mt-1.5">
-                      {[brandSettings.website, brandSettings.socialHandle, brandSettings.contactInfo]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  )}
-                </div>
+                )}
               </>
             )}
           </div>
         )}
+
+        {/* YouTube-Style Chapter Timeline Scrubber Bar */}
+        {viewMode === 'interactive' && chapterTimeline.items.length > 0 && (
+          <div className="mt-2.5 px-1 space-y-1.5">
+            <div className="flex items-center gap-1">
+              {chapterTimeline.items.map((seg) => {
+                const isPast = seg.idx < activeSceneIndex;
+                const isCurrent = seg.idx === activeSceneIndex;
+                const segPct = isPast
+                  ? 100
+                  : isCurrent
+                    ? Math.min(100, (sceneElapsedSec / seg.dur) * 100)
+                    : 0;
+                return (
+                  <button
+                    key={seg.scene.id}
+                    type="button"
+                    title={`Jump to Chapter ${seg.idx + 1}: ${seg.scene.sectionType} — ${seg.scene.title}`}
+                    onClick={() => {
+                      setLiveReply(null);
+                      onSelectScene(seg.idx);
+                    }}
+                    style={{ flexGrow: seg.dur }}
+                    className="group relative h-2.5 rounded-sm bg-white/20 overflow-hidden hover:h-3 transition-all cursor-pointer"
+                  >
+                    <span
+                      style={{ width: `${segPct}%` }}
+                      className="block h-full bg-[#F47B32] transition-all duration-150"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-slate-300 tabular-nums">
+              <span className="truncate font-medium">
+                Chapter {activeSceneIndex + 1}/{project.scenes.length}:{' '}
+                <strong className="text-white">{currentScene?.sectionType}</strong>
+              </span>
+              <span className="shrink-0 font-semibold text-white">
+                {formatClock(overallElapsedSec)} / {formatClock(chapterTimeline.total)}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Stage Playback & Export Controls */}
+      {/* YouTube-Style Player Transport Controls & Share Bar */}
       <div className="px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 bg-white border-t border-slate-200">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            disabled={activeSceneIndex <= 0}
+            onClick={() => {
+              setLiveReply(null);
+              onSelectScene(Math.max(0, activeSceneIndex - 1));
+            }}
+            aria-label="Previous chapter"
+            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 text-xs font-medium rounded-lg border border-slate-200 text-[#071B4D] hover:bg-slate-50 disabled:opacity-40"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] transition-colors whitespace-nowrap shrink-0"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {isPlaying ? 'Pause' : 'Play Voice & Lip-Sync'}
+            {isPlaying ? 'Pause' : 'Play Class'}
           </button>
+
+          <button
+            type="button"
+            disabled={activeSceneIndex + 1 >= project.scenes.length}
+            onClick={() => {
+              setLiveReply(null);
+              onSelectScene(Math.min(project.scenes.length - 1, activeSceneIndex + 1));
+            }}
+            aria-label="Next chapter"
+            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 text-xs font-medium rounded-lg border border-slate-200 text-[#071B4D] hover:bg-slate-50 disabled:opacity-40"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1238,18 +1542,55 @@ export const StagePreviewPlayer: React.FC<Props> = ({
               setLiveReply(null);
               onSelectScene(0);
             }}
-            className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Restart
+            <span className="hidden sm:inline">Restart</span>
           </button>
+
           <button
             type="button"
             onClick={() => setVoiceEnabled((v) => !v)}
-            className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            {voiceEnabled ? 'Voice On' : 'Muted'}
+            <span className="hidden sm:inline">{voiceEnabled ? 'Sound On' : 'Muted'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCaptionsEnabled((v) => !v)}
+            title="Toggle classroom captions"
+            className={`inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              captionsEnabled
+                ? 'border-[#25B9E6] bg-[#F5FAFD] text-[#071B4D]'
+                : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+            }`}
+          >
+            <Subtitles className="w-3.5 h-3.5" />
+            CC
+          </button>
+
+          <select
+            value={playbackSpeed}
+            onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
+            aria-label="Playback speed"
+            className="min-h-[38px] px-2 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg bg-white text-[#071B4D] tabular-nums"
+          >
+            <option value={0.75}>0.75x</option>
+            <option value={1}>1x</option>
+            <option value={1.25}>1.25x</option>
+            <option value={1.5}>1.5x</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title="Fullscreen theater view"
+            aria-label="Toggle fullscreen"
+            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 text-xs font-medium rounded-lg border border-slate-200 text-[#071B4D] hover:bg-slate-50"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -1266,7 +1607,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   project.name
                 ).finally(() => setIsSharing(false));
               }}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {isSharing ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1284,7 +1625,7 @@ export const StagePreviewPlayer: React.FC<Props> = ({
                   setIsDownloading(false)
                 );
               }}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {isDownloading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1297,6 +1638,63 @@ export const StagePreviewPlayer: React.FC<Props> = ({
             </button>
           </div>
         )}
+      </div>
+
+      {/* YouTube-Style Channel Header + Interactive Chapter Playlist Strip */}
+      <div className="px-3 sm:px-4 py-3 bg-white border-t border-slate-100 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={NATTON_BRAND_LOGO_URL}
+              alt="NATTON SkillX Junior"
+              referrerPolicy="no-referrer"
+              className="h-7 w-auto object-contain rounded border border-slate-200 px-1.5 py-0.5 bg-white shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#071B4D] truncate">
+                {project.topic || project.name}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                NATTON SkillX Junior · Recorded Classroom Series · Teacher: {character.name.split('(')[0].trim()}
+                {hasSecondary && secondaryCharacter
+                  ? ` & Student: ${secondaryCharacter.name.split('(')[0].trim()}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-semibold text-[#0E7490] shrink-0">
+            {project.scenes.length} Chapters · Age {project.ageGroup}
+          </span>
+        </div>
+
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {project.scenes.map((sc, idx) => {
+            const active = idx === activeSceneIndex;
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => {
+                  setLiveReply(null);
+                  onSelectScene(idx);
+                }}
+                className={`min-w-[155px] max-w-[190px] text-left rounded-lg border px-2.5 py-2 shrink-0 transition-colors ${
+                  active
+                    ? 'border-[#25B9E6] bg-[#F5FAFD]'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] font-bold">
+                  <span className={active ? 'text-[#25B9E6]' : 'text-slate-500'}>
+                    {idx + 1}. {sc.sectionType}
+                  </span>
+                  <span className="text-slate-400 tabular-nums">{sc.durationSec}s</span>
+                </div>
+                <p className="text-xs font-semibold text-[#071B4D] truncate mt-0.5">{sc.title}</p>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Live Two-Way Communication Bar */}

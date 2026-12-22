@@ -160,10 +160,63 @@ export interface QualityReport {
   checks: QualityCheckItem[];
 }
 
+export type HomeworkQuestionType = 'mcq' | 'fill_blank' | 'short_qa';
+
+export interface HomeworkQuestionItem {
+  id: string;
+  type: HomeworkQuestionType;
+  subTopic: string;
+  question: string;
+  options?: string[];
+  answer: string;
+  explanation: string;
+}
+
+export interface StudyConceptNote {
+  subTopic: string;
+  keyPoint: string;
+  teacherExplanation: string;
+  realWorldExample: string;
+}
+
+export interface StudyVocabularyItem {
+  term: string;
+  meaning: string;
+}
+
+export interface HomeworkPack {
+  id: string;
+  projectId: string;
+  projectName: string;
+  mainTopic: string;
+  subTopics: string[];
+  previousProjectId?: string;
+  previousTopic?: string;
+  teacherName: string;
+  studentName: string;
+  ageGroup: AgeGroup;
+  language: VideoLanguage;
+  lessonSummary: string;
+  items: HomeworkQuestionItem[];
+  studyConceptNotes?: StudyConceptNote[];
+  studyVocabulary?: StudyVocabularyItem[];
+  studyFunFact?: string;
+  studyActivity?: string;
+  studyPracticeItems?: HomeworkQuestionItem[];
+  completedForNextDay: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface VideoProject {
   id: string;
   name: string;
   topic: string;
+  subTopics?: string[];
+  previousProjectId?: string;
+  previousTopic?: string;
+  lessonSummary?: string;
+  homeworkId?: string;
   ageGroup: AgeGroup;
   language: VideoLanguage;
   durationSec: number;

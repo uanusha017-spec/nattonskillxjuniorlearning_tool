@@ -1,20 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookCheck,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  Lock,
+  LogOut,
   Pause,
   Play,
+  Presentation,
   RotateCw,
+  Search,
   Server,
   Shield,
   Square,
+  Trash2,
 } from 'lucide-react';
 import { FUTURE_INDIC_LANGUAGES, MUSIC_LIBRARY, VOICE_LIBRARY } from '../data/studioDefaults.ts';
 import { downloadVideoMp4 } from '../lib/downloadVideo.ts';
+import {
+  downloadHomeworkDocx,
+  downloadHomeworkPdf,
+  downloadStudyDeckPdf,
+  downloadStudyDeckPptx,
+} from '../lib/homeworkExporter.ts';
 import type {
   BrandSettings,
   HardwareCapabilities,
+  HomeworkPack,
   RenderJobState,
   VideoProviderConfig,
   WatermarkPosition,
@@ -26,12 +47,19 @@ interface Props {
   capabilities: HardwareCapabilities | null;
   providers: VideoProviderConfig[];
   brandSettings: BrandSettings;
+  homeworkPacks: HomeworkPack[];
+  adminAuthenticated: boolean;
+  adminUsername: string | null;
+  onAdminLogin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  onAdminLogout: () => Promise<void>;
   isAdminUser: boolean;
   userEmail: string | null;
   onControlJob: (jobId: string, action: 'pause' | 'resume' | 'cancel' | 'retry') => void;
   onToggleProvider: (providerKey: string) => void;
   onUpdateProviderEndpoint: (providerKey: string, endpointUrl: string) => void;
   onSaveBrandSettings: (next: BrandSettings) => void;
+  onToggleHomeworkCompleted: (homeworkId: string) => void;
+  onDeleteHomework: (homeworkId: string) => void;
   onWatchJobProject?: (projectId: string) => void;
 }
 
@@ -41,20 +69,51 @@ export const AdminAndEnginesView: React.FC<Props> = ({
   capabilities,
   providers,
   brandSettings,
+  homeworkPacks,
+  adminAuthenticated,
+  adminUsername,
+  onAdminLogin,
+  onAdminLogout,
   isAdminUser,
   userEmail,
   onControlJob,
   onToggleProvider,
   onUpdateProviderEndpoint,
   onSaveBrandSettings,
+  onToggleHomeworkCompleted,
+  onDeleteHomework,
   onWatchJobProject,
 }) => {
   const [draftBrand, setDraftBrand] = useState<BrandSettings>(brandSettings);
   const [savedNotice, setSavedNotice] = useState('');
+  const [hwSearch, setHwSearch] = useState('');
+  const [showAnswersInPreview, setShowAnswersInPreview] = useState(true);
+  const [includeAnswersInExport, setIncludeAnswersInExport] = useState(true);
+  const [expandedHwIds, setExpandedHwIds] = useState<Record<string, boolean>>({});
+  const [previewModeByHw, setPreviewModeByHw] = useState<Record<string, 'homework' | 'study'>>({});
+
+  // Admin Login Form State
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
 
   useEffect(() => {
     setDraftBrand(brandSettings);
   }, [brandSettings]);
+
+  const filteredHomework = useMemo(() => {
+    const q = hwSearch.trim().toLowerCase();
+    if (!q) return homeworkPacks;
+    return homeworkPacks.filter(
+      (hw) =>
+        hw.mainTopic.toLowerCase().includes(q) ||
+        hw.projectName.toLowerCase().includes(q) ||
+        hw.subTopics.some((s) => s.toLowerCase().includes(q)) ||
+        hw.items.some((item) => item.question.toLowerCase().includes(q))
+    );
+  }, [homeworkPacks, hwSearch]);
 
   if (activeSection === 'media') {
     return (
@@ -279,26 +338,452 @@ export const AdminAndEnginesView: React.FC<Props> = ({
     );
   }
 
-  // Admin Panel
+  // Admin Panel Login Gate
+  if (!adminAuthenticated) {
+    return (
+      <div className="min-h-[65vh] flex items-center justify-center py-8 px-2">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setLoginError('');
+            setLoginBusy(true);
+            try {
+              const res = await onAdminLogin(loginUsername.trim(), loginPassword);
+              if (!res.ok) {
+                setLoginError(res.error || 'Invalid username or password.');
+              } else {
+                setLoginPassword('');
+              }
+            } finally {
+              setLoginBusy(false);
+            }
+          }}
+          className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"
+        >
+          <div className="bg-[#071B4D] px-6 py-5 text-white space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-[#25B9E6] text-xs font-bold uppercase tracking-wider">
+              <Lock className="w-4 h-4" />
+              NATTON SkillX Junior Admin
+            </div>
+            <h2 className="font-display text-xl font-bold">
+              Admin Panel Login
+            </h2>
+            <p className="text-xs text-slate-300">
+              Sign in with your administrator username and password to manage stored Homework &amp; Study Packs, VideoProviders, and brand settings.
+            </p>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {loginError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="admin-username-input"
+                className="block text-xs font-semibold text-[#071B4D] mb-1.5"
+              >
+                Username
+              </label>
+              <input
+                id="admin-username-input"
+                type="text"
+                required
+                autoComplete="username"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="Enter admin username"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-password-input"
+                className="block text-xs font-semibold text-[#071B4D] mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password-input"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  className="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#071B4D] p-1"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors"
+            >
+              <KeyRound className="w-4 h-4 text-[#25B9E6]" />
+              {loginBusy ? 'Verifying...' : 'Sign In to Admin Panel'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // Authenticated Admin Panel
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-[#071B4D]">
-            Admin Panel & Provider Architecture
+            Admin Panel &amp; Stored Curriculum Bank
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Configure VideoProvider engines, local/self-hosted inference servers, and editable NATTON SkillX Junior outro contact details.
+            Manage stored Homework &amp; Study Decks (Word, PDF &amp; PPTX), VideoProvider engines, and NATTON SkillX Junior outro contact details.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-          <Shield className="w-4 h-4 text-[#25B9E6]" />
-          {isAdminUser
-            ? `Verified Admin (${userEmail})`
-            : userEmail
-              ? `Signed in as ${userEmail} (Read-only preview; Admin role required to persist global settings)`
-              : 'Sign in with Google Admin account to persist global settings to Firestore'}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+            <Shield className="w-4 h-4 text-emerald-600" />
+            <span>
+              Admin Signed In ({adminUsername || userEmail || 'Admin'})
+              {isAdminUser && userEmail ? ` · Cloud Verified (${userEmail})` : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onAdminLogout()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-[#071B4D] hover:bg-slate-50"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out Admin
+          </button>
         </div>
+      </div>
+
+      {/* Stored Homework & Q&A Bank (Word + PDF Export + Next-Day Revision Tracking) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-2.5">
+            <BookCheck className="w-5 h-5 text-[#25B9E6] mt-0.5 shrink-0" />
+            <div>
+              <h3 className="font-display text-base font-bold text-[#071B4D]">
+                Stored Homework &amp; Question–Answer Bank ({homeworkPacks.length})
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Mixed Quiz (MCQ), Fill-in-the-Blanks, and Q&amp;A stored from every lesson video. Download as Word (.docx) or PDF for next-day homework completion &amp; revision.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#071B4D] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-[#F5FAFD] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeAnswersInExport}
+                onChange={(e) => setIncludeAnswersInExport(e.target.checked)}
+                className="accent-[#071B4D]"
+              />
+              Include Answer Key in Word / PDF
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowAnswersInPreview((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 text-[#071B4D] hover:bg-slate-50"
+            >
+              {showAnswersInPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showAnswersInPreview ? 'Hide Answers' : 'Show Answers'}
+            </button>
+          </div>
+        </div>
+
+        {homeworkPacks.length > 0 && (
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={hwSearch}
+              onChange={(e) => setHwSearch(e.target.value)}
+              placeholder="Search homework by chapter, sub-topic, or question..."
+              className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+            />
+          </div>
+        )}
+
+        {filteredHomework.length === 0 ? (
+          <div className="p-6 text-center rounded-lg border border-dashed border-slate-200 bg-[#F5FAFD] text-xs text-slate-500">
+            {homeworkPacks.length === 0
+              ? 'No chapter homework saved yet. Generate any chapter video in Create Video and its summary + mixed Quiz, Fill-in-the-Blanks & Q&A homework will automatically appear here.'
+              : 'No stored homework matches your search filter.'}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filteredHomework.map((hw, idx) => {
+              const isExpanded = expandedHwIds[hw.id] ?? idx === 0;
+              return (
+                <div
+                  key={hw.id}
+                  className="border border-slate-200 rounded-xl overflow-hidden bg-white"
+                >
+                  <div className="p-4 bg-[#F5FAFD] flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-display text-sm font-bold text-[#071B4D]">
+                          {hw.mainTopic}
+                        </h4>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                            hw.completedForNextDay
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {hw.completedForNextDay ? 'Completed for Next Day' : 'Pending Next-Day Homework'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Teacher &amp; Student: <span className="font-semibold text-[#071B4D]">{hw.teacherName} &amp; {hw.studentName}</span> · {hw.items.length} Questions · Age {hw.ageGroup}
+                      </p>
+                      {hw.subTopics.length > 0 && (
+                        <p className="text-[11px] text-slate-500">
+                          Sub-Topics: {hw.subTopics.join(' · ')}
+                        </p>
+                      )}
+                      {hw.previousTopic && (
+                        <p className="text-[11px] font-medium text-[#071B4D]">
+                          Interlinked Revision from: {hw.previousTopic}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onToggleHomeworkCompleted(hw.id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                          hw.completedForNextDay
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                            : 'border-slate-200 bg-white text-[#071B4D] hover:bg-slate-50'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {hw.completedForNextDay ? 'Marked Done' : 'Mark Next-Day Done'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void downloadStudyDeckPptx(hw, includeAnswersInExport)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#25B9E6] text-[#071B4D] hover:bg-[#20C5D8]"
+                        title="Download same-topic Study Presentation (PPTX) with fresh different Quiz & Blanks"
+                      >
+                        <Presentation className="w-3.5 h-3.5" />
+                        Study PPT (.pptx)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => downloadStudyDeckPdf(hw, includeAnswersInExport)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#25B9E6] bg-white text-[#071B4D] hover:bg-sky-50"
+                        title="Download same-topic Study Companion (PDF) with fresh different Quiz & Blanks"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#25B9E6]" />
+                        Study PDF
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void downloadHomeworkDocx(hw, includeAnswersInExport)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C]"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-[#25B9E6]" />
+                        HW Word (.docx)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => downloadHomeworkPdf(hw, includeAnswersInExport)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922]"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        HW PDF
+                      </button>
+
+                      {onWatchJobProject && (
+                        <button
+                          type="button"
+                          onClick={() => onWatchJobProject(hw.projectId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-[#071B4D] hover:bg-slate-50"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Video
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => onDeleteHomework(hw.id)}
+                        className="inline-flex items-center justify-center p-1.5 text-xs rounded-lg border border-slate-200 bg-white text-red-600 hover:bg-red-50"
+                        title="Delete homework pack"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedHwIds((prev) => ({ ...prev, [hw.id]: !isExpanded }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      >
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {isExpanded ? 'Hide Q&A' : 'View Q&A'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExpanded && (() => {
+                    const activePreview = previewModeByHw[hw.id] || 'homework';
+                    const previewItems =
+                      activePreview === 'study' && hw.studyPracticeItems?.length
+                        ? hw.studyPracticeItems
+                        : hw.items;
+                    return (
+                      <div className="p-4 space-y-4 border-t border-slate-100">
+                        <div className="p-3 rounded-lg bg-[#071B4D]/5 border border-[#25B9E6]/30">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-[#071B4D]">
+                            Complete Chapter Summary
+                          </p>
+                          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                            {hw.lessonSummary}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewModeByHw((prev) => ({ ...prev, [hw.id]: 'homework' }))
+                            }
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                              activePreview === 'homework'
+                                ? 'bg-[#071B4D] text-white'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            Next-Day Homework Q&amp;A ({hw.items.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewModeByHw((prev) => ({ ...prev, [hw.id]: 'study' }))
+                            }
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                              activePreview === 'study'
+                                ? 'bg-[#25B9E6] text-[#071B4D]'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            Fresh Study PPT/PDF Questions ({(hw.studyPracticeItems || hw.items).length})
+                          </button>
+                        </div>
+
+                        {activePreview === 'study' && (hw.studyFunFact || hw.studyActivity) && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            {hw.studyFunFact && (
+                              <div className="p-3 rounded-lg bg-orange-50 border border-orange-200 text-slate-700">
+                                <span className="font-bold text-[#C2410C] block mb-0.5">
+                                  Discovery Fun Fact
+                                </span>
+                                {hw.studyFunFact}
+                              </div>
+                            )}
+                            {hw.studyActivity && (
+                              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-slate-700">
+                                <span className="font-bold text-emerald-800 block mb-0.5">
+                                  Hands-On Activity
+                                </span>
+                                {hw.studyActivity}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="space-y-3">
+                          {previewItems.map((item, qIdx) => {
+                            const typeBadge =
+                              item.type === 'mcq'
+                                ? 'Quiz (MCQ)'
+                                : item.type === 'fill_blank'
+                                  ? 'Fill in the Blank'
+                                  : 'Question & Answer';
+                            const badgeColor =
+                              item.type === 'mcq'
+                                ? 'bg-sky-100 text-sky-900'
+                                : item.type === 'fill_blank'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-emerald-100 text-emerald-900';
+
+                            return (
+                              <div
+                                key={item.id}
+                                className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-1.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${badgeColor}`}>
+                                    {typeBadge}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    Sub-Topic: {item.subTopic}
+                                  </span>
+                                </div>
+                                <p className="text-xs font-bold text-[#071B4D]">
+                                  Q{qIdx + 1}. {item.question}
+                                </p>
+                                {item.options && item.options.length > 0 && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                                    {item.options.map((opt, oIdx) => (
+                                      <p key={oIdx} className="text-[11px] text-slate-600 px-2 py-1 rounded bg-slate-50">
+                                        ({String.fromCharCode(65 + oIdx)}) {opt}
+                                      </p>
+                                    ))}
+                                  </div>
+                                )}
+                                {showAnswersInPreview && (
+                                  <div className="pt-1.5 mt-1 border-t border-slate-100 text-xs">
+                                    <p className="font-semibold text-emerald-800">
+                                      Answer: {item.answer}
+                                    </p>
+                                    {item.explanation && (
+                                      <p className="text-[11px] text-slate-500 mt-0.5">
+                                        Note: {item.explanation}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Modular VideoProvider Config */}

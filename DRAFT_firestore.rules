@@ -106,7 +106,8 @@ service cloud.firestore {
     function isValidVideoProject(data) {
       return data.keys().hasAll(['name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio', 'characterId', 'voiceStyle', 'templateId', 'status', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio',
+          'name', 'topic', 'subTopics', 'previousProjectId', 'previousTopic', 'lessonSummary', 'homeworkId',
+          'ageGroup', 'language', 'durationSec', 'aspectRatio',
           'resolution', 'fps', 'characterId', 'secondaryCharacterId', 'twoWayDialogueEnabled',
           'voiceStyle', 'templateId', 'status',
           'courseId', 'seriesName', 'episodeNumber', 'watermarkEnabled', 'watermarkPosition',
@@ -115,6 +116,11 @@ service cloud.firestore {
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 300
+        && (!('subTopics' in data) || (data.subTopics is list && data.subTopics.size() <= 20 && (data.subTopics.size() == 0 || (data.subTopics[0] is string && data.subTopics[0].size() <= 120))))
+        && (!('previousProjectId' in data) || isValidId(data.previousProjectId))
+        && (!('previousTopic' in data) || (data.previousTopic is string && data.previousTopic.size() <= 300))
+        && (!('lessonSummary' in data) || (data.lessonSummary is string && data.lessonSummary.size() <= 1500))
+        && (!('homeworkId' in data) || isValidId(data.homeworkId))
         && data.ageGroup in ['4-6', '7-9', '10-12', '13-15', 'Beginner', 'Intermediate']
         && data.language in ['English', 'Kannada', 'English + Kannada']
         && data.durationSec is number && data.durationSec >= 10 && data.durationSec <= 3600
@@ -137,6 +143,44 @@ service cloud.firestore {
         && (!('selectedThumbnailIndex' in data) || (data.selectedThumbnailIndex is number && data.selectedThumbnailIndex >= 0 && data.selectedThumbnailIndex <= 2))
         && (!('outputFileName' in data) || (data.outputFileName is string && data.outputFileName.size() <= 200))
         && (!('renderJobId' in data) || (data.renderJobId is string && data.renderJobId.size() <= 128))
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomeworkPack(data) {
+      return data.keys().hasAll([
+          'projectId', 'projectName', 'mainTopic', 'subTopics',
+          'teacherName', 'studentName', 'ageGroup', 'language',
+          'lessonSummary', 'items', 'completedForNextDay',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'projectName', 'mainTopic', 'subTopics',
+          'previousProjectId', 'previousTopic', 'teacherName', 'studentName',
+          'ageGroup', 'language', 'lessonSummary', 'items',
+          'studyConceptNotes', 'studyVocabulary', 'studyFunFact',
+          'studyActivity', 'studyPracticeItems', 'completedForNextDay',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 140
+        && data.mainTopic is string && data.mainTopic.size() >= 1 && data.mainTopic.size() <= 300
+        && data.subTopics is list && data.subTopics.size() <= 20 && (data.subTopics.size() == 0 || (data.subTopics[0] is string && data.subTopics[0].size() <= 120))
+        && (!('previousProjectId' in data) || isValidId(data.previousProjectId))
+        && (!('previousTopic' in data) || (data.previousTopic is string && data.previousTopic.size() <= 300))
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100
+        && data.ageGroup in ['4-6', '7-9', '10-12', '13-15', 'Beginner', 'Intermediate']
+        && data.language in ['English', 'Kannada', 'English + Kannada']
+        && data.lessonSummary is string && data.lessonSummary.size() <= 1500
+        && data.items is list && data.items.size() <= 40 && (data.items.size() == 0 || data.items[0] is map)
+        && (!('studyConceptNotes' in data) || (data.studyConceptNotes is list && data.studyConceptNotes.size() <= 20 && (data.studyConceptNotes.size() == 0 || data.studyConceptNotes[0] is map)))
+        && (!('studyVocabulary' in data) || (data.studyVocabulary is list && data.studyVocabulary.size() <= 30 && (data.studyVocabulary.size() == 0 || data.studyVocabulary[0] is map)))
+        && (!('studyFunFact' in data) || (data.studyFunFact is string && data.studyFunFact.size() <= 800))
+        && (!('studyActivity' in data) || (data.studyActivity is string && data.studyActivity.size() <= 800))
+        && (!('studyPracticeItems' in data) || (data.studyPracticeItems is list && data.studyPracticeItems.size() <= 40 && (data.studyPracticeItems.size() == 0 || data.studyPracticeItems[0] is map)))
+        && data.completedForNextDay is bool
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -303,7 +347,8 @@ service cloud.firestore {
           (existing().ownerId == request.auth.uid && (
             // Action: Edit settings & metadata (blocked once archived unless admin)
             (existing().status != 'Archived' && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'topic', 'ageGroup', 'language', 'durationSec', 'aspectRatio',
+              'name', 'topic', 'subTopics', 'previousProjectId', 'previousTopic', 'lessonSummary', 'homeworkId',
+              'ageGroup', 'language', 'durationSec', 'aspectRatio',
               'resolution', 'fps', 'characterId', 'secondaryCharacterId', 'twoWayDialogueEnabled',
               'voiceStyle', 'templateId',
               'watermarkEnabled', 'watermarkPosition', 'introEnabled', 'outroEnabled',
@@ -350,6 +395,32 @@ service cloud.firestore {
         allow delete: if isValidId(projectId) && isValidId(sceneId) && isVerified()
           && (get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid || isAdmin());
       }
+    }
+
+    match /homeworkPacks/{homeworkId} {
+      allow get: if isValidId(homeworkId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(homeworkId) && isVerified()
+        && isValidHomeworkPack(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(homeworkId) && isVerified()
+        && isValidHomeworkPack(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'projectName', 'mainTopic', 'subTopics', 'previousProjectId', 'previousTopic',
+            'teacherName', 'studentName', 'ageGroup', 'language', 'lessonSummary', 'items',
+            'studyConceptNotes', 'studyVocabulary', 'studyFunFact', 'studyActivity',
+            'studyPracticeItems', 'completedForNextDay', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(homeworkId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     match /courses/{courseId} {

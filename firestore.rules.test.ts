@@ -12,5 +12,6 @@ export const dirtyDozenSecurityCases = [
   { id: 9, name: 'Client-forged createdAt timestamp on create', expected: 'PERMISSION_DENIED' },
   { id: 10, name: 'Orphaned scene under nonexistent parent project', expected: 'PERMISSION_DENIED' },
   { id: 11, name: 'Non-admin write to /brandSettings/default or /providers/p1', expected: 'PERMISSION_DENIED' },
-  { id: 12, name: 'Unscoped list query on /projects by non-admin', expected: 'PERMISSION_DENIED' }
+  { id: 12, name: 'Unscoped list query on /projects or /homeworkPacks by non-admin', expected: 'PERMISSION_DENIED' },
+  { id: 13, name: 'Spoofed ownerId or oversized items array on /homeworkPacks/h1', expected: 'PERMISSION_DENIED' }
 ];

@@ -6,12 +6,14 @@ import {
   Copy,
   Download,
   Edit3,
+  FileText,
   Film,
   FolderKanban,
   LayoutGrid,
   List,
   Loader2,
   Play,
+  Presentation,
   RefreshCw,
   Search,
   Share2,
@@ -120,6 +122,7 @@ interface Props {
   onExportJson: (project: VideoProject) => void;
   onDeleteProject: (projectId: string) => void;
   onPrepareMp4OnDevice: (project: VideoProject) => void;
+  onDownloadStudyPack: (project: VideoProject, format: 'pptx' | 'pdf') => void;
   onNotice: (msg: string) => void;
 }
 
@@ -135,6 +138,7 @@ export const VideoGallerySection: React.FC<Props> = ({
   onExportJson,
   onDeleteProject,
   onPrepareMp4OnDevice,
+  onDownloadStudyPack,
   onNotice,
 }) => {
   const [viewLayout, setViewLayout] = useState<'grid' | 'list'>('grid');
@@ -362,6 +366,24 @@ export const VideoGallerySection: React.FC<Props> = ({
                             <Share2 className="w-3.5 h-3.5" />
                           )}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => onDownloadStudyPack(proj, 'pptx')}
+                          className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-[#25B9E6]/20 text-[#071B4D] hover:bg-[#25B9E6]/35 transition-colors whitespace-nowrap shrink-0"
+                          title="Download Study Presentation (PPT) with fresh Quiz & Blanks"
+                        >
+                          <Presentation className="w-3.5 h-3.5 text-[#0E7490]" />
+                          PPT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDownloadStudyPack(proj, 'pdf')}
+                          className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2 py-1.5 text-[11px] font-semibold rounded-lg border border-[#25B9E6]/60 text-[#071B4D] hover:bg-[#F5FAFD] transition-colors whitespace-nowrap shrink-0"
+                          title="Download Study Companion (PDF) with fresh Quiz & Blanks"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#25B9E6]" />
+                          PDF
+                        </button>
                       </>
                     ) : !isRendering ? (
                       <button
@@ -470,18 +492,36 @@ export const VideoGallerySection: React.FC<Props> = ({
                           Edit
                         </button>
                         {mp4Ready && job?.mp4Url && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void downloadVideoMp4(job.mp4Url!, job.outputFileName).catch((err) =>
-                                onNotice(err instanceof Error ? err.message : 'Unable to download MP4.')
-                              );
-                            }}
-                            className="p-1.5 rounded border border-slate-200 text-[#F47B32] hover:bg-orange-50"
-                            title="Download MP4"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void downloadVideoMp4(job.mp4Url!, job.outputFileName).catch((err) =>
+                                  onNotice(err instanceof Error ? err.message : 'Unable to download MP4.')
+                                );
+                              }}
+                              className="p-1.5 rounded border border-slate-200 text-[#F47B32] hover:bg-orange-50"
+                              title="Download MP4"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDownloadStudyPack(proj, 'pptx')}
+                              className="px-2 py-1.5 rounded border border-[#25B9E6] text-[#071B4D] font-semibold hover:bg-sky-50 hidden md:inline-flex"
+                              title="Download Study PPT (.pptx)"
+                            >
+                              PPT
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDownloadStudyPack(proj, 'pdf')}
+                              className="px-2 py-1.5 rounded border border-slate-200 text-[#071B4D] font-semibold hover:bg-slate-50 hidden md:inline-flex"
+                              title="Download Study PDF (.pdf)"
+                            >
+                              PDF
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"

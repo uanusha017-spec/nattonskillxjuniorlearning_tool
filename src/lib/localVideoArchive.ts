@@ -1,4 +1,4 @@
-import type { RenderJobState, VideoProject } from '../types/studio.ts';
+import type { HomeworkPack, RenderJobState, VideoProject } from '../types/studio.ts';
 
 const DB_NAME = 'natton_skillx_permanent_archive';
 const DB_VERSION = 1;
@@ -7,6 +7,7 @@ const STORE_VIDEOS = 'videoBlobs';
 
 const LS_PROJECTS_KEY = 'natton_skillx_saved_projects_v1';
 const LS_DELETED_KEY = 'natton_skillx_deleted_project_ids_v1';
+const LS_HOMEWORK_KEY = 'natton_skillx_homework_bank_v1';
 
 interface StoredVideoRecord {
   projectId: string;
@@ -235,3 +236,39 @@ export async function deletePermanentProject(projectId: string): Promise<void> {
     }
   });
 }
+
+export function loadHomeworkBankLocal(): HomeworkPack[] {
+  try {
+    const raw = localStorage.getItem(LS_HOMEWORK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as HomeworkPack[])
+      .filter((h) => h && typeof h.id === 'string' && Array.isArray(h.items))
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+  } catch {
+    return [];
+  }
+}
+
+export function saveHomeworkPackLocal(pack: HomeworkPack): void {
+  try {
+    const existing = loadHomeworkBankLocal().filter((h) => h.id !== pack.id);
+    const next = [pack, ...existing]
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))
+      .slice(0, 100);
+    localStorage.setItem(LS_HOMEWORK_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function deleteHomeworkPackLocal(homeworkId: string): void {
+  try {
+    const next = loadHomeworkBankLocal().filter((h) => h.id !== homeworkId);
+    localStorage.setItem(LS_HOMEWORK_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+

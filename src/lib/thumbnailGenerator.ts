@@ -1,5 +1,11 @@
 import { NATTON_BRAND_LOGO_URL } from '../data/studioDefaults.ts';
 import type { CharacterProfile, VideoProject } from '../types/studio.ts';
+import {
+  deriveChalkboardSlide,
+  getChikuEmotionAssetUrl,
+  getPoseAssetUrl,
+  resolveEnvironmentUrl,
+} from './mascotHelper.ts';
 
 function loadImg(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -33,17 +39,18 @@ export function drawThumbnailVariantOnCanvas(params: {
   envImg: HTMLImageElement | null;
   charImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
+  emotionImg?: HTMLImageElement | null;
   project: VideoProject;
   variantIndex: number;
 }): void {
-  const { canvas, envImg, charImg, logoImg, project, variantIndex } = params;
+  const { canvas, envImg, charImg, logoImg, emotionImg, project, variantIndex } = params;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
   const variants = [
-    { bg: 'rgba(7,27,77,0.78)', accent: '#25B9E6', label: 'NATTON SKILLX JUNIOR' },
-    { bg: 'rgba(11,36,92,0.78)', accent: '#F47B32', label: `AGE ${project.ageGroup} EDITION` },
-    { bg: 'rgba(17,46,110,0.78)', accent: '#20C5D8', label: `${project.language.toUpperCase()} LESSON` },
+    { scrim: '#071B4D', accent: '#25B9E6', chalkAccent: '#FDE047', label: 'NATTON SKILLX JUNIOR' },
+    { scrim: '#0B245C', accent: '#F47B32', chalkAccent: '#5EEAD4', label: `AGE ${project.ageGroup} VISUAL LESSON` },
+    { scrim: '#0F3725', accent: '#FDE047', chalkAccent: '#38BDF8', label: `${project.language.toUpperCase()} EXPLORER` },
   ];
   const v = variants[variantIndex % variants.length];
 
@@ -52,34 +59,86 @@ export function drawThumbnailVariantOnCanvas(params: {
   if (envImg) {
     ctx.drawImage(envImg, 0, 0, 1280, 720);
   }
-  ctx.fillStyle = v.bg;
+
+  // Left-weighted gradient overlay keeps chalkboard/classroom bright on right & crisp typography on left
+  const grad = ctx.createLinearGradient(0, 0, 1280, 0);
+  grad.addColorStop(0, `${v.scrim}EB`);
+  grad.addColorStop(0.58, `${v.scrim}C4`);
+  grad.addColorStop(1, `${v.scrim}59`);
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1280, 720);
 
   if (logoImg) {
-    const lw = 300;
+    const lw = 276;
     const lh = (logoImg.height / Math.max(1, logoImg.width)) * lw;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(54, 44, lw + 24, lh + 20);
-    ctx.drawImage(logoImg, 66, 54, lw, lh);
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
+    ctx.fillRect(54, 44, lw + 24, lh + 18);
+    ctx.drawImage(logoImg, 66, 53, lw, lh);
   }
 
-  if (charImg) {
-    ctx.fillStyle = v.accent;
-    ctx.fillRect(814, 159, 402, 402);
-    ctx.drawImage(charImg, 820, 165, 390, 390);
+  // Transparent full-figure mascot cutout (strict aspect-ratio preservation, zero border box!)
+  if (charImg && charImg.width > 0 && charImg.height > 0) {
+    const targetH = 540;
+    const aspect = charImg.width / charImg.height;
+    const drawW = Math.min(480, Math.round(targetH * aspect));
+    const drawH = Math.round(drawW / aspect);
+    const charX = Math.round(1030 - drawW / 2);
+    const charY = Math.round(700 - drawH);
+
+    // Subtle soft aura behind character so cutout pops cleanly over the classroom
+    const aura = ctx.createRadialGradient(
+      charX + drawW / 2,
+      charY + drawH * 0.48,
+      30,
+      charX + drawW / 2,
+      charY + drawH * 0.48,
+      drawH * 0.52
+    );
+    aura.addColorStop(0, 'rgba(253, 224, 71, 0.36)');
+    aura.addColorStop(0.6, 'rgba(37, 185, 230, 0.16)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(charX + drawW / 2, charY + drawH * 0.48, drawH * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.drawImage(charImg, charX, charY, drawW, drawH);
+  }
+
+  if (emotionImg && emotionImg.width > 0) {
+    ctx.drawImage(emotionImg, 1140, 44, 92, 92);
   }
 
   ctx.fillStyle = v.accent;
-  ctx.fillRect(64, 224, 140, 8);
-  ctx.font = 'bold 26px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(v.label, 64, 272);
+  ctx.fillRect(60, 206, 150, 8);
+  ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(v.label, 60, 252);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 52px "Plus Jakarta Sans", sans-serif';
-  const lines = wrapLines(ctx, project.topic || project.name, 680);
+  ctx.font = 'bold 54px "Plus Jakarta Sans", sans-serif';
+  const lines = wrapLines(ctx, project.topic || project.name, 710);
   lines.forEach((line, idx) => {
-    ctx.fillText(line, 64, 348 + idx * 64);
+    ctx.fillText(line, 60, 326 + idx * 66);
   });
+
+  // Mini BYJU'S chalkboard step strip along lower-left
+  const firstScene = project.scenes[0];
+  if (firstScene) {
+    const slide = deriveChalkboardSlide(firstScene, project.topic || project.name);
+    ctx.fillStyle = 'rgba(27, 81, 57, 0.94)';
+    ctx.fillRect(60, 560, 700, 108);
+    ctx.strokeStyle = '#C97B36';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(60, 560, 700, 108);
+
+    ctx.fillStyle = v.chalkAccent;
+    ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(slide.headerTag, 84, 594);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 22px "DM Sans", sans-serif';
+    ctx.fillText(slide.takeawayLine.slice(0, 48), 84, 636);
+  }
 }
 
 export async function generateSingleThumbnailDataUrl(
@@ -87,10 +146,12 @@ export async function generateSingleThumbnailDataUrl(
   character: CharacterProfile,
   variantIndex = 0
 ): Promise<string> {
-  const [logoImg, charImg, envImg] = await Promise.all([
+  const poseSrc = getPoseAssetUrl(character, variantIndex === 1 ? 'wave' : 'point');
+  const [logoImg, charImg, envImg, emotionImg] = await Promise.all([
     loadImg(NATTON_BRAND_LOGO_URL),
-    loadImg(character.referenceImage),
-    loadImg(project.scenes[0]?.environmentImage || ''),
+    loadImg(poseSrc).then((img) => img || loadImg(character.referenceImage)),
+    loadImg(resolveEnvironmentUrl(project.scenes[0]?.environmentImage)),
+    loadImg(getChikuEmotionAssetUrl(variantIndex === 1 ? 'idea' : 'happy')),
   ]);
   const canvas = document.createElement('canvas');
   canvas.width = 640;
@@ -104,6 +165,7 @@ export async function generateSingleThumbnailDataUrl(
       envImg,
       charImg,
       logoImg,
+      emotionImg,
       project,
       variantIndex: Math.max(0, Math.min(2, Number(variantIndex) || 0)),
     });
@@ -116,10 +178,16 @@ export async function generateClientThumbnailSet(
   project: VideoProject,
   character: CharacterProfile
 ): Promise<{ dataUrls: string[]; canvases: HTMLCanvasElement[] }> {
-  const [logoImg, charImg, envImg] = await Promise.all([
+  const poseUrls = [
+    getPoseAssetUrl(character, 'point'),
+    getPoseAssetUrl(character, 'wave'),
+    getPoseAssetUrl(character, 'jump'),
+  ];
+  const [logoImg, envImg, emotionImg, ...poseImgs] = await Promise.all([
     loadImg(NATTON_BRAND_LOGO_URL),
-    loadImg(character.referenceImage),
-    loadImg(project.scenes[0]?.environmentImage || ''),
+    loadImg(resolveEnvironmentUrl(project.scenes[0]?.environmentImage)),
+    loadImg(getChikuEmotionAssetUrl('idea')),
+    ...poseUrls.map((u) => loadImg(u).then((img) => img || loadImg(character.referenceImage))),
   ]);
 
   const canvases: HTMLCanvasElement[] = [];
@@ -132,8 +200,9 @@ export async function generateClientThumbnailSet(
     drawThumbnailVariantOnCanvas({
       canvas,
       envImg,
-      charImg,
+      charImg: poseImgs[i] || poseImgs[0] || null,
       logoImg,
+      emotionImg,
       project,
       variantIndex: i,
     });

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +16,7 @@ import { downloadThumbnailJpg, generateClientThumbnailSet } from '../lib/thumbna
 import type {
   BrandSettings,
   CharacterProfile,
+  HomeworkPack,
   RenderJobState,
   SceneItem,
   VideoProject,
@@ -29,6 +31,7 @@ interface Props {
   allCharacters: CharacterProfile[];
   brandSettings: BrandSettings;
   renderJob?: RenderJobState | null;
+  linkedHomework?: HomeworkPack | null;
   activeSceneIndex: number;
   onSelectScene: (idx: number) => void;
   onUpdateProject: (patch: Partial<VideoProject>) => void;
@@ -36,6 +39,7 @@ interface Props {
   onReorderScenes: (fromIdx: number, toIdx: number) => void;
   onRegenerateSingleScene: (sceneIndex: number) => void;
   onRenderFullVideo: () => void;
+  onOpenHomeworkBank?: () => void;
   isRegeneratingScene: number | null;
 }
 
@@ -46,6 +50,7 @@ export const TimelineEditorView: React.FC<Props> = ({
   allCharacters,
   brandSettings,
   renderJob,
+  linkedHomework,
   activeSceneIndex,
   onSelectScene,
   onUpdateProject,
@@ -53,6 +58,7 @@ export const TimelineEditorView: React.FC<Props> = ({
   onReorderScenes,
   onRegenerateSingleScene,
   onRenderFullVideo,
+  onOpenHomeworkBank,
   isRegeneratingScene,
 }) => {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -95,22 +101,48 @@ export const TimelineEditorView: React.FC<Props> = ({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="space-y-1">
           <h2 className="font-display text-2xl font-bold text-[#071B4D]">
             Scene Timeline & Studio Editor
           </h2>
-          <p className="text-sm text-slate-600 mt-1">
-            Drag scenes to reorder, adjust narration or transitions, inspect structured prompts, or regenerate any single scene without re-rendering the entire video.
+          <p className="text-sm text-slate-600">
+            Teacher &amp; Student classroom scenes with in-between quizzes, summary, and stored next-day homework.
           </p>
+          {(project.previousTopic || (project.subTopics && project.subTopics.length > 0)) && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+              {project.previousTopic && (
+                <span className="px-2 py-0.5 rounded bg-sky-100 text-[#071B4D] font-semibold">
+                  Revision Link: {project.previousTopic}
+                </span>
+              )}
+              {project.subTopics && project.subTopics.length > 0 && (
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                  Sub-Topics: {project.subTopics.join(' · ')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={onRenderFullVideo}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Sparkles className="w-4 h-4" />
-          Render Complete MP4
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {linkedHomework && onOpenHomeworkBank && (
+            <button
+              type="button"
+              onClick={onOpenHomeworkBank}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg border border-[#071B4D]/20 bg-white text-[#071B4D] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <BookCheck className="w-4 h-4 text-[#25B9E6]" />
+              Homework &amp; Q&amp;A (Word/PDF)
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRenderFullVideo}
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-4 h-4" />
+            Render Complete MP4
+          </button>
+        </div>
       </div>
 
       {/* Main Split: Stage Left + Inspector Right */}

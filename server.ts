@@ -7,7 +7,7 @@ import {
   DEFAULT_CHARACTERS,
   DEFAULT_PROVIDERS,
 } from './src/data/studioDefaults.ts';
-import type { SceneItem, VideoProject } from './src/types/studio.ts';
+import type { HomeworkPack, SceneItem, VideoProject } from './src/types/studio.ts';
 import {
   buildOutputFileName,
   generateInteractiveCharacterReply,
@@ -15,16 +15,31 @@ import {
 } from './server/promptEngine.ts';
 import { synthesizeHumanNarration, synthesizeTwoWayDialogue } from './server/voiceEngine.ts';
 import {
+  clearLoginFailures,
+  extractBearerToken,
+  isRateLimited,
+  issueAdminSessionToken,
+  recordLoginFailure,
+  requireAdminAuth,
+  revokeAdminSessionToken,
+  verifyAdminCredentials,
+  verifyAdminSessionToken,
+} from './server/adminAuth.ts';
+import {
   controlRenderJob,
+  deleteHomeworkPack,
   deleteServerProject,
   detectHardwareCapabilities,
   getConfinedJobDir,
   getRenderJob,
+  listHomeworkPacks,
   listRenderJobs,
   listServerProjects,
   regenerateSingleSceneInJob,
+  saveHomeworkPack,
   saveServerProject,
   startRenderJob,
+  updateHomeworkPack,
   updateJobCoverThumbnail,
 } from './server/videoPipeline.ts';
 
@@ -190,8 +205,41 @@ app.post('/api/scripts/generate', (req, res) => {
           .slice(0, 20)
       : undefined;
 
+    const subTopics = Array.isArray(body.subTopics)
+      ? body.subTopics
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s: string) => s.trim().slice(0, 140))
+          .slice(0, 12)
+      : undefined;
+
+    const previousLesson =
+      body.previousLesson &&
+      typeof body.previousLesson === 'object' &&
+      typeof (body.previousLesson as Record<string, unknown>).topic === 'string' &&
+      ((body.previousLesson as Record<string, unknown>).topic as string).trim().length > 0
+        ? {
+            id:
+              typeof (body.previousLesson as Record<string, unknown>).id === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).id as string).slice(0, 80)
+                : undefined,
+            topic: ((body.previousLesson as Record<string, unknown>).topic as string).trim().slice(0, 200),
+            subTopics: Array.isArray((body.previousLesson as Record<string, unknown>).subTopics)
+              ? ((body.previousLesson as Record<string, unknown>).subTopics as unknown[])
+                  .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                  .map((x) => x.trim().slice(0, 120))
+                  .slice(0, 8)
+              : undefined,
+            lessonSummary:
+              typeof (body.previousLesson as Record<string, unknown>).lessonSummary === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).lessonSummary as string).trim().slice(0, 500)
+                : undefined,
+          }
+        : undefined;
+
     const scenes = generateScenePlan({
       topic,
+      subTopics,
+      previousLesson,
       ageGroup,
       language,
       durationSec,
@@ -206,6 +254,7 @@ app.post('/api/scripts/generate', (req, res) => {
 
     res.json({
       topic,
+      subTopics,
       ageGroup,
       language,
       durationSec,
@@ -243,6 +292,93 @@ app.delete('/api/projects/:projectId', (req, res) => {
     res.json({ deleted: true });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete project.' });
+  }
+});
+
+// Admin Panel Authentication Endpoints (Bearer token kept in client memory only)
+app.post('/api/admin/login', (req, res) => {
+  const clientKey = req.ip || 'unknown';
+  if (isRateLimited(clientKey)) {
+    res.status(429).json({ error: 'Too many login attempts. Please wait a few minutes and try again.' });
+    return;
+  }
+  const username = typeof req.body?.username === 'string' ? req.body.username : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!verifyAdminCredentials(username, password)) {
+    recordLoginFailure(clientKey);
+    res.status(401).json({ error: 'Invalid admin username or password.' });
+    return;
+  }
+  clearLoginFailures(clientKey);
+  const session = issueAdminSessionToken(username);
+  res.json(session);
+});
+
+app.get('/api/admin/session', (req, res) => {
+  const token = extractBearerToken(req);
+  const session = verifyAdminSessionToken(token);
+  if (!session) {
+    res.status(401).json({ authenticated: false });
+    return;
+  }
+  res.json({
+    authenticated: true,
+    username: session.username,
+    expiresAt: new Date(session.exp).toISOString(),
+  });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) {
+    revokeAdminSessionToken(token);
+  }
+  res.json({ loggedOut: true });
+});
+
+// Persistent Admin Homework & Q&A Bank Endpoints
+app.get('/api/homework', (_req, res) => {
+  res.json({ homeworkPacks: listHomeworkPacks() });
+});
+
+app.post('/api/homework', (req, res) => {
+  try {
+    const homeworkPack = req.body?.homeworkPack as HomeworkPack | undefined;
+    if (!homeworkPack || !homeworkPack.id || !homeworkPack.mainTopic) {
+      res.status(400).json({ error: 'Valid homeworkPack object is required.' });
+      return;
+    }
+    const saved = saveHomeworkPack(homeworkPack);
+    res.json({ homeworkPack: saved });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save homework pack.' });
+  }
+});
+
+app.patch('/api/homework/:homeworkId', requireAdminAuth, (req, res) => {
+  try {
+    const updated = updateHomeworkPack(req.params.homeworkId, {
+      completedForNextDay:
+        typeof req.body?.completedForNextDay === 'boolean'
+          ? req.body.completedForNextDay
+          : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Homework pack not found.' });
+      return;
+    }
+    res.json({ homeworkPack: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update homework pack.' });
+  }
+});
+
+app.delete('/api/homework/:homeworkId', requireAdminAuth, (req, res) => {
+  try {
+    deleteHomeworkPack(req.params.homeworkId);
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete homework pack.' });
   }
 });
 

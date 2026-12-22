@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  BookCheck,
   BookOpen,
+  Cloud,
   FileText,
   FileUp,
   Film,
+  GraduationCap,
   Layers,
   LayoutDashboard,
   LayoutTemplate,
+  Link2,
   Loader2,
   LogIn,
   LogOut,
@@ -53,30 +57,51 @@ import {
   type ParsedDocument,
 } from './lib/documentParser.ts';
 import {
+  deleteHomeworkPackLocal,
   deletePermanentProject,
   isProjectDeleted,
   loadAllPermanentVideoJobs,
+  loadHomeworkBankLocal,
   loadPermanentProjects,
+  saveHomeworkPackLocal,
   savePermanentProject,
   savePermanentVideoBlob,
   unmarkProjectDeleted,
 } from './lib/localVideoArchive.ts';
 import {
+  downloadStudyDeckPdf,
+  downloadStudyDeckPptx,
+} from './lib/homeworkExporter.ts';
+import {
   buildOutputFileName,
+  ensureStudyDeckFields,
+  generateChapterHomeworkPack,
   generateScenePlan,
+  parseSubTopicsInput,
   type DocumentSourceSection,
+  type PreviousLessonContext,
 } from './lib/promptEngine.ts';
 import {
+  hydrateCharacterWithLatestMascots,
+  normalizeCharacterId,
+  resolveEnvironmentUrl,
+  selectTeacherStudentMascotPair,
+} from './lib/mascotHelper.ts';
+import {
+  deleteHomeworkPackFromFirestore,
   deleteProjectFromFirestore,
   fetchUserCharacters,
   fetchUserCourses,
+  fetchUserHomeworkPacks,
   fetchUserProjects,
   saveBrandSettingsToFirestore,
   saveCharacterToFirestore,
   saveCourseToFirestore,
+  saveHomeworkPackToFirestore,
   saveProjectToFirestore,
   saveProviderToFirestore,
   syncScenesToFirestore,
+  updateHomeworkStatusInFirestore,
   updateProjectMetadataInFirestore,
   updateProjectStatusInFirestore,
 } from './lib/studioStore.ts';
@@ -87,6 +112,7 @@ import type {
   CharacterProfile,
   CourseSeries,
   HardwareCapabilities,
+  HomeworkPack,
   RenderJobState,
   SceneItem,
   VideoLanguage,
@@ -120,6 +146,30 @@ const DURATION_PRESETS = [
   { label: '10 min', sec: 600 },
 ];
 
+function normalizeLegacyProjectAssets(proj: VideoProject): VideoProject {
+  const normalizedCharId = normalizeCharacterId(proj.characterId);
+  const normalizedSecId = proj.secondaryCharacterId
+    ? normalizeCharacterId(proj.secondaryCharacterId)
+    : undefined;
+  const charMatch =
+    DEFAULT_CHARACTERS.find((c) => c.id === normalizedCharId) || DEFAULT_CHARACTERS[0];
+  return {
+    ...proj,
+    characterId: normalizedCharId,
+    ...(normalizedSecId ? { secondaryCharacterId: normalizedSecId } : {}),
+    scenes: (proj.scenes || []).map((s) => ({
+      ...s,
+      environmentImage: resolveEnvironmentUrl(s.environmentImage),
+      characterImage:
+        s.characterImage &&
+        !s.characterImage.includes('mascot_junior_robot') &&
+        !s.characterImage.includes('char_')
+          ? s.characterImage
+          : charMatch.referenceImage,
+    })),
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -128,11 +178,14 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [adminToken, setAdminToken] = useState<string>('');
+  const [adminUsername, setAdminUsername] = useState<string | null>(null);
 
   // Studio Domain State
   const [characters, setCharacters] = useState<CharacterProfile[]>(DEFAULT_CHARACTERS);
   const [projects, setProjects] = useState<VideoProject[]>([]);
   const [courses, setCourses] = useState<CourseSeries[]>([]);
+  const [homeworkPacks, setHomeworkPacks] = useState<HomeworkPack[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [watchProjectId, setWatchProjectId] = useState<string>('');
   const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
@@ -146,15 +199,25 @@ export default function App() {
   const [isRegeneratingScene, setIsRegeneratingScene] = useState<number | null>(null);
   const [studioMessage, setStudioMessage] = useState<string>('');
   const hydratingProjectsRef = useRef<Set<string>>(new Set());
+  const homeworkPacksRef = useRef<HomeworkPack[]>([]);
+
+  useEffect(() => {
+    homeworkPacksRef.current = homeworkPacks;
+  }, [homeworkPacks]);
 
   // Create Video Form State
   const [topic, setTopic] = useState('What is Artificial Intelligence?');
+  const [subTopicsText, setSubTopicsText] = useState(
+    'How AI Learns from Examples, Pattern Recognition Around Us, Safe AI Habits'
+  );
+  const [previousProjectId, setPreviousProjectId] = useState<string>('');
+  const [autoMatchMascots, setAutoMatchMascots] = useState<boolean>(true);
   const [projectName, setProjectName] = useState('What is Artificial Intelligence');
   const [ageGroup, setAgeGroup] = useState<AgeGroup>('7-9');
   const [language, setLanguage] = useState<VideoLanguage>('English');
-  const [durationSec, setDurationSec] = useState<number>(30);
+  const [durationSec, setDurationSec] = useState<number>(60);
   const [customDurationMode, setCustomDurationMode] = useState(false);
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
   const [fps, setFps] = useState<number>(24);
   const [selectedCharacterId, setSelectedCharacterId] = useState<string>(DEFAULT_CHARACTERS[0].id);
@@ -162,7 +225,7 @@ export default function App() {
   const [twoWayDialogueEnabled, setTwoWayDialogueEnabled] = useState<boolean>(true);
   const [voiceStyle, setVoiceStyle] = useState<VoiceStyle>('Friendly Robot');
   const [templateId, setTemplateId] = useState<string>('tpl-what-is-ai');
-  const [autoTopic, setAutoTopic] = useState('What is AI?');
+  const [autoTopic, setAutoTopic] = useState('What is Artificial Intelligence?');
 
   // Document Upload (PDF / PPT / Word) + Manual vs Automatic Options
   const [parsedDoc, setParsedDoc] = useState<ParsedDocument | null>(null);
@@ -174,6 +237,22 @@ export default function App() {
   const isAdminUser = Boolean(
     user?.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   );
+
+  const mascotMatchPreview = useMemo(
+    () => selectTeacherStudentMascotPair(topic, parseSubTopicsInput(subTopicsText), ageGroup),
+    [topic, subTopicsText, ageGroup]
+  );
+
+  useEffect(() => {
+    if (!autoMatchMascots) return;
+    setSelectedCharacterId(mascotMatchPreview.primaryId);
+    setSecondaryCharacterId(mascotMatchPreview.secondaryId);
+    setTwoWayDialogueEnabled(true);
+    const matchedTeacher = DEFAULT_CHARACTERS.find((c) => c.id === mascotMatchPreview.primaryId);
+    if (matchedTeacher) {
+      setVoiceStyle(matchedTeacher.voiceStyle);
+    }
+  }, [autoMatchMascots, mascotMatchPreview]);
 
   const syncProjectToServer = (proj: VideoProject) => {
     void fetch('/api/projects', {
@@ -187,6 +266,162 @@ export default function App() {
     void fetch(`/api/projects/${encodeURIComponent(projId)}`, {
       method: 'DELETE',
     }).catch(() => {});
+  };
+
+  const syncHomeworkToServer = (homeworkPack: HomeworkPack) => {
+    void fetch('/api/homework', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ homeworkPack }),
+    }).catch(() => {});
+  };
+
+  const handleAdminLogin = async (
+    username: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        username?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.token) {
+        return { ok: false, error: data.error || 'Invalid username or password.' };
+      }
+      setAdminToken(data.token);
+      setAdminUsername(data.username || username.trim());
+      setStudioMessage('Signed in to Admin Panel.');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach Admin authentication service.' };
+    }
+  };
+
+  const handleAdminLogout = async (): Promise<void> => {
+    const currentToken = adminToken;
+    setAdminToken('');
+    setAdminUsername(null);
+    if (currentToken) {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${currentToken}` },
+      }).catch(() => {});
+    }
+    setStudioMessage('Signed out of Admin Panel.');
+  };
+
+  const updateHomeworkOnServer = (homeworkId: string, patch: { completedForNextDay?: boolean }) => {
+    if (!adminToken) return;
+    void fetch(`/api/homework/${encodeURIComponent(homeworkId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify(patch),
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          setAdminToken('');
+          setAdminUsername(null);
+          setStudioMessage('Admin session expired. Please sign in to Admin Panel.');
+        }
+      })
+      .catch(() => {});
+  };
+
+  const deleteHomeworkOnServer = (homeworkId: string) => {
+    if (!adminToken) return;
+    void fetch(`/api/homework/${encodeURIComponent(homeworkId)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+      },
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          setAdminToken('');
+          setAdminUsername(null);
+          setStudioMessage('Admin session expired. Please sign in to Admin Panel.');
+        }
+      })
+      .catch(() => {});
+  };
+
+  const ensureHomeworkForCompletedProject = (proj: VideoProject): HomeworkPack => {
+    const existing = homeworkPacksRef.current.find(
+      (h) => h.id === proj.homeworkId || h.projectId === proj.id
+    );
+    if (existing) {
+      const hydrated = ensureStudyDeckFields(existing);
+      if (hydrated !== existing) {
+        homeworkPacksRef.current = homeworkPacksRef.current.map((h) =>
+          h.id === hydrated.id ? hydrated : h
+        );
+        setHomeworkPacks((prev) => prev.map((h) => (h.id === hydrated.id ? hydrated : h)));
+        saveHomeworkPackLocal(hydrated);
+        syncHomeworkToServer(hydrated);
+        if (user) {
+          void saveHomeworkPackToFirestore(hydrated, user.uid).catch(() => {});
+        }
+      }
+      return hydrated;
+    }
+
+    const char = characters.find((c) => c.id === proj.characterId) || characters[0];
+    const secChar =
+      characters.find((c) => c.id === proj.secondaryCharacterId && c.id !== char.id) ||
+      characters.find((c) => c.id !== char.id) ||
+      characters[1];
+
+    const generated = generateChapterHomeworkPack({
+      projectId: proj.id,
+      projectName: proj.name || proj.topic,
+      mainTopic: proj.topic,
+      subTopics: proj.subTopics || [],
+      previousLesson: proj.previousTopic
+        ? { id: proj.previousProjectId, topic: proj.previousTopic }
+        : undefined,
+      teacherName: char.name.split('(')[0].trim(),
+      studentName: secChar?.name.split('(')[0].trim() || 'Anaya',
+      ageGroup: proj.ageGroup,
+      language: proj.language,
+    });
+    homeworkPacksRef.current = [
+      generated,
+      ...homeworkPacksRef.current.filter((h) => h.id !== generated.id),
+    ];
+    setHomeworkPacks((prev) => [generated, ...prev.filter((h) => h.id !== generated.id)]);
+    saveHomeworkPackLocal(generated);
+    syncHomeworkToServer(generated);
+    if (user) {
+      void saveHomeworkPackToFirestore(generated, user.uid).catch(() => {});
+    }
+    return generated;
+  };
+
+  const handleDownloadStudyPack = async (
+    proj: VideoProject,
+    format: 'pptx' | 'pdf'
+  ): Promise<void> => {
+    const pack = ensureHomeworkForCompletedProject(proj);
+    if (format === 'pptx') {
+      await downloadStudyDeckPptx(pack, true);
+      setStudioMessage(
+        `Downloaded PowerPoint (.pptx) for "${proj.name}" with chapter notes, fresh quiz & blanks, Fun Fact, and Classroom Activity!`
+      );
+    } else {
+      downloadStudyDeckPdf(pack, true);
+      setStudioMessage(
+        `Downloaded Study Companion PDF for "${proj.name}" with chapter notes, fresh quiz & blanks, Fun Fact, and Classroom Activity!`
+      );
+    }
   };
 
   const hydrateProjectMp4OnThisDevice = async (proj: VideoProject): Promise<void> => {
@@ -223,6 +458,9 @@ export default function App() {
                   qualityReport: updatedState.qualityReport || item.qualityReport,
                 };
                 void savePermanentProject(nextItem);
+                if (updatedState.status === 'Completed') {
+                  ensureHomeworkForCompletedProject(nextItem);
+                }
                 return nextItem;
               })
             );
@@ -245,13 +483,36 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       try {
-        const [savedProjects, savedVideoJobs, capRes, jobsRes, serverProjRes] = await Promise.all([
+        const [savedProjects, savedVideoJobs, capRes, jobsRes, serverProjRes, serverHwRes] = await Promise.all([
           loadPermanentProjects(),
           loadAllPermanentVideoJobs(),
           fetch('/api/system/capabilities').catch(() => null),
           fetch('/api/jobs').catch(() => null),
           fetch('/api/projects').catch(() => null),
+          fetch('/api/homework').catch(() => null),
         ]);
+
+        const localHw = loadHomeworkBankLocal();
+        let serverHw: HomeworkPack[] = [];
+        if (serverHwRes?.ok) {
+          const hwData = (await serverHwRes.json()) as { homeworkPacks?: HomeworkPack[] };
+          serverHw = Array.isArray(hwData.homeworkPacks) ? hwData.homeworkPacks : [];
+        }
+        const hwMap = new Map<string, HomeworkPack>();
+        for (const lh of localHw) hwMap.set(lh.id, lh);
+        for (const sh of serverHw) {
+          const prev = hwMap.get(sh.id);
+          if (!prev || (sh.updatedAt || '') >= (prev.updatedAt || '')) {
+            hwMap.set(sh.id, sh);
+            saveHomeworkPackLocal(sh);
+          }
+        }
+        const mergedHw = Array.from(hwMap.values()).sort((a, b) =>
+          (b.updatedAt || '').localeCompare(a.updatedAt || '')
+        );
+        if (mergedHw.length > 0) {
+          setHomeworkPacks(mergedHw);
+        }
 
         if (capRes?.ok) {
           setCapabilities((await capRes.json()) as HardwareCapabilities);
@@ -294,13 +555,14 @@ export default function App() {
         // Merge local IndexedDB projects and cross-device server projects
         const combinedProjMap = new Map<string, VideoProject>();
         for (const sp of savedProjects) {
-          combinedProjMap.set(sp.id, sp);
+          combinedProjMap.set(sp.id, normalizeLegacyProjectAssets(sp));
         }
         for (const srvProj of serverProjectsList) {
-          const prev = combinedProjMap.get(srvProj.id);
-          if (!prev || (srvProj.updatedAt || '') >= (prev.updatedAt || '')) {
-            combinedProjMap.set(srvProj.id, srvProj);
-            void savePermanentProject(srvProj);
+          const normalizedSrv = normalizeLegacyProjectAssets(srvProj);
+          const prev = combinedProjMap.get(normalizedSrv.id);
+          if (!prev || (normalizedSrv.updatedAt || '') >= (prev.updatedAt || '')) {
+            combinedProjMap.set(normalizedSrv.id, normalizedSrv);
+            void savePermanentProject(normalizedSrv);
           }
         }
         const combinedProjects = Array.from(combinedProjMap.values()).sort((a, b) =>
@@ -339,7 +601,7 @@ export default function App() {
             ageGroup: '7-9',
             language: 'English',
             durationSec: 30,
-            aspectRatio: '9:16',
+            aspectRatio: '16:9',
             character: DEFAULT_CHARACTERS[0],
             secondaryCharacter: DEFAULT_CHARACTERS[1],
             twoWayDialogueEnabled: true,
@@ -360,7 +622,7 @@ export default function App() {
               ageGroup: '7-9',
               language: 'English',
               durationSec: 30,
-              aspectRatio: '9:16',
+              aspectRatio: '16:9',
               character: DEFAULT_CHARACTERS[0],
               secondaryCharacter: DEFAULT_CHARACTERS[1],
               twoWayDialogueEnabled: true,
@@ -378,7 +640,7 @@ export default function App() {
           ageGroup: '7-9',
           language: 'English',
           durationSec: 30,
-          aspectRatio: '9:16',
+          aspectRatio: '16:9',
           resolution: '720p',
           fps: 24,
           characterId: DEFAULT_CHARACTERS[0].id,
@@ -452,21 +714,47 @@ export default function App() {
       setAuthReady(true);
       if (nextUser) {
         try {
-          const [remoteChars, remoteProjectsRaw, remoteCourses, localProjects, localJobs] = await Promise.all([
+          const [remoteChars, remoteProjectsRaw, remoteCourses, remoteHomeworkPacks, localProjects, localJobs] = await Promise.all([
             fetchUserCharacters(nextUser.uid),
             fetchUserProjects(nextUser.uid),
             fetchUserCourses(nextUser.uid),
+            fetchUserHomeworkPacks(nextUser.uid),
             loadPermanentProjects(),
             loadAllPermanentVideoJobs(),
           ]);
           const remoteProjects = remoteProjectsRaw.filter((rp) => !isProjectDeleted(rp.id));
 
+          // Merge local + remote Firestore homework packs cleanly across all devices
+          const localHw = loadHomeworkBankLocal();
+          const hwMergeMap = new Map<string, HomeworkPack>();
+          for (const lh of localHw) hwMergeMap.set(lh.id, lh);
+          for (const rh of remoteHomeworkPacks) {
+            const prev = hwMergeMap.get(rh.id);
+            if (!prev || (rh.updatedAt || '') >= (prev.updatedAt || '')) {
+              hwMergeMap.set(rh.id, rh);
+              saveHomeworkPackLocal(rh);
+            }
+          }
+          for (const lh of localHw) {
+            if (!remoteHomeworkPacks.some((rh) => rh.id === lh.id)) {
+              void saveHomeworkPackToFirestore(lh, nextUser.uid).catch(() => {});
+            }
+          }
+          if (hwMergeMap.size > 0) {
+            setHomeworkPacks(
+              Array.from(hwMergeMap.values()).sort((a, b) =>
+                (b.updatedAt || '').localeCompare(a.updatedAt || '')
+              )
+            );
+          }
+
           if (remoteChars.length > 0) {
             setCharacters((prev) => {
               const merged = [...DEFAULT_CHARACTERS];
-              for (const rc of remoteChars) {
+              for (const rawRc of remoteChars) {
+                const rc = hydrateCharacterWithLatestMascots(rawRc);
                 const idx = merged.findIndex((c) => c.id === rc.id);
-                if (idx >= 0) merged[idx] = rc;
+                if (idx >= 0) merged[idx] = { ...merged[idx], ...rc };
                 else merged.push(rc);
               }
               for (const lc of prev) {
@@ -482,15 +770,21 @@ export default function App() {
 
           const mergedProjMap = new Map<string, VideoProject>();
           for (const lp of localProjects) {
-            mergedProjMap.set(lp.id, lp);
+            mergedProjMap.set(lp.id, normalizeLegacyProjectAssets(lp));
           }
-          for (const rp of remoteProjects) {
+          for (const rawRp of remoteProjects) {
+            const rp = normalizeLegacyProjectAssets(rawRp);
             const existingLocal = mergedProjMap.get(rp.id);
             const cachedJob = localJobByProj.get(rp.id);
             const hydratedRemote: VideoProject = {
               ...rp,
               ...(cachedJob ? { renderJobId: cachedJob.jobId, status: cachedJob.status } : {}),
               qualityReport: rp.qualityReport || existingLocal?.qualityReport,
+              subTopics: rp.subTopics || existingLocal?.subTopics,
+              previousProjectId: rp.previousProjectId || existingLocal?.previousProjectId,
+              previousTopic: rp.previousTopic || existingLocal?.previousTopic,
+              lessonSummary: rp.lessonSummary || existingLocal?.lessonSummary,
+              homeworkId: rp.homeworkId || existingLocal?.homeworkId,
               scenes: rp.scenes.length > 0 ? rp.scenes : existingLocal?.scenes || [],
             };
             if (!existingLocal || (rp.updatedAt || '') >= (existingLocal.updatedAt || '')) {
@@ -517,11 +811,22 @@ export default function App() {
             setActiveProjectId((prev) =>
               prev && mergedList.some((p) => p.id === prev) ? prev : mergedList[0].id
             );
-            // Check server jobs once before hydrating missing cross-device MP4s locally
+            // Check server jobs & confirm MP4 reachability before hydrating missing cross-device MP4s locally
             const srvRes = await fetch('/api/jobs').catch(() => null);
-            const srvJobs: RenderJobState[] = srvRes?.ok
+            const rawSrvJobs: RenderJobState[] = srvRes?.ok
               ? (((await srvRes.json()) as { jobs?: RenderJobState[] }).jobs || [])
               : [];
+            const srvJobs = await Promise.all(
+              rawSrvJobs.map(async (sj) => {
+                if (sj.status === 'Completed' && sj.mp4Url && sj.mp4Url.startsWith('/api/jobs/')) {
+                  const head = await fetch(sj.mp4Url, { method: 'HEAD' }).catch(() => null);
+                  if (!head?.ok) {
+                    return { ...sj, mp4Url: undefined };
+                  }
+                }
+                return sj;
+              })
+            );
             const missingMp4Projects = mergedList.filter(
               (p) =>
                 p.scenes.length > 0 &&
@@ -559,6 +864,120 @@ export default function App() {
     });
     return unsub;
   }, []);
+
+  // Cross-device focus / visibility sync so returning on mobile, tablet, or laptop pulls latest videos & homework
+  useEffect(() => {
+    let lastSyncMs = 0;
+    const syncAcrossDevices = async () => {
+      const nowMs = Date.now();
+      if (nowMs - lastSyncMs < 15000) return;
+      lastSyncMs = nowMs;
+      try {
+        const [srvProjRes, srvJobsRes, srvHwRes, remoteProjs, remoteHw] = await Promise.all([
+          fetch('/api/projects').catch(() => null),
+          fetch('/api/jobs').catch(() => null),
+          fetch('/api/homework').catch(() => null),
+          user ? fetchUserProjects(user.uid).catch(() => []) : Promise.resolve([]),
+          user ? fetchUserHomeworkPacks(user.uid).catch(() => []) : Promise.resolve([]),
+        ]);
+
+        const incomingProjs: VideoProject[] = [];
+        if (srvProjRes?.ok) {
+          const pd = (await srvProjRes.json()) as { projects?: VideoProject[] };
+          if (Array.isArray(pd.projects)) incomingProjs.push(...pd.projects);
+        }
+        if (remoteProjs.length > 0) incomingProjs.push(...remoteProjs);
+        if (incomingProjs.length > 0) {
+          setProjects((prev) => {
+            const map = new Map<string, VideoProject>();
+            for (const p of prev) map.set(p.id, p);
+            let changed = false;
+            for (const rawInc of incomingProjs) {
+              if (!rawInc?.id || isProjectDeleted(rawInc.id)) continue;
+              const inc = normalizeLegacyProjectAssets(rawInc);
+              const existing = map.get(inc.id);
+              if (!existing || (inc.updatedAt || '') > (existing.updatedAt || '')) {
+                map.set(inc.id, inc);
+                void savePermanentProject(inc);
+                changed = true;
+              }
+            }
+            if (!changed) return prev;
+            return Array.from(map.values()).sort((a, b) =>
+              (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          });
+        }
+
+        if (srvJobsRes?.ok) {
+          const jd = (await srvJobsRes.json()) as { jobs?: RenderJobState[] };
+          const list = (jd.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
+          if (list.length > 0) {
+            setJobs((prev) => {
+              const map = new Map<string, RenderJobState>();
+              for (const p of prev) map.set(p.projectId, p);
+              let changed = false;
+              for (const sj of list) {
+                const ex = map.get(sj.projectId);
+                if (!ex || (sj.updatedAt || '') > (ex.updatedAt || '') || (!ex.mp4Url && sj.mp4Url)) {
+                  map.set(sj.projectId, sj);
+                  changed = true;
+                }
+              }
+              return changed
+                ? Array.from(map.values()).sort((a, b) =>
+                    (b.updatedAt || '').localeCompare(a.updatedAt || '')
+                  )
+                : prev;
+            });
+          }
+        }
+
+        const incomingHw: HomeworkPack[] = [...remoteHw];
+        if (srvHwRes?.ok) {
+          const hd = (await srvHwRes.json()) as { homeworkPacks?: HomeworkPack[] };
+          if (Array.isArray(hd.homeworkPacks)) incomingHw.push(...hd.homeworkPacks);
+        }
+        if (incomingHw.length > 0) {
+          setHomeworkPacks((prev) => {
+            const map = new Map<string, HomeworkPack>();
+            for (const h of prev) map.set(h.id, h);
+            let changed = false;
+            for (const ih of incomingHw) {
+              const ex = map.get(ih.id);
+              if (!ex || (ih.updatedAt || '') > (ex.updatedAt || '')) {
+                map.set(ih.id, ih);
+                saveHomeworkPackLocal(ih);
+                changed = true;
+              }
+            }
+            return changed
+              ? Array.from(map.values()).sort((a, b) =>
+                  (b.updatedAt || '').localeCompare(a.updatedAt || '')
+                )
+              : prev;
+          });
+        }
+      } catch {
+        // Ignore transient offline errors
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAcrossDevices();
+      }
+    };
+    const onFocus = () => {
+      void syncAcrossDevices();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user]);
 
   // Poll active server rendering jobs and persist completed outputs permanently
   useEffect(() => {
@@ -599,6 +1018,9 @@ export default function App() {
                 updatedAt: new Date().toISOString(),
               };
               void savePermanentProject(updatedProj);
+              if (match.status === 'Completed') {
+                ensureHomeworkForCompletedProject(updatedProj);
+              }
               if (match.status === 'Completed' && match.mp4Url) {
                 void fetch(match.mp4Url)
                   .then((r) => (r.ok ? r.blob() : null))
@@ -660,6 +1082,15 @@ export default function App() {
     () => (watchProjectId ? projects.find((p) => p.id === watchProjectId) || null : null),
     [projects, watchProjectId]
   );
+
+  const activeLinkedHomework = useMemo(() => {
+    if (!activeProject) return null;
+    return (
+      homeworkPacks.find(
+        (h) => h.id === activeProject.homeworkId || h.projectId === activeProject.id
+      ) || null
+    );
+  }, [homeworkPacks, activeProject]);
 
   // Dashboard Metrics
   const stats = useMemo(() => {
@@ -740,6 +1171,9 @@ export default function App() {
               };
               if (updatedState.status === 'Completed' || updatedState.status === 'Failed') {
                 void savePermanentProject(updatedProj);
+                if (updatedState.status === 'Completed') {
+                  ensureHomeworkForCompletedProject(updatedProj);
+                }
                 if (user && updatedProj.ownerId === user.uid) {
                   void updateProjectStatusInFirestore(
                     updatedProj.id,
@@ -784,6 +1218,9 @@ export default function App() {
   async function buildAndRenderProject(params: {
     pName: string;
     pTopic: string;
+    pSubTopics?: string[];
+    pPreviousProjectId?: string;
+    pPreviousLesson?: PreviousLessonContext;
     pAge: AgeGroup;
     pLang: VideoLanguage;
     pDur: number;
@@ -809,6 +1246,25 @@ export default function App() {
       characters.find((c) => c.id !== char.id) ||
       characters[1];
     const twoWay = params.pTwoWay !== undefined ? params.pTwoWay : twoWayDialogueEnabled;
+    const effectiveSubs =
+      params.pSubTopics && params.pSubTopics.length > 0
+        ? params.pSubTopics
+        : params.sourceSections?.map((s) => s.heading.trim()).filter(Boolean) || [];
+
+    const linkedPrevProj = params.pPreviousProjectId
+      ? projects.find((p) => p.id === params.pPreviousProjectId)
+      : undefined;
+    const previousLesson: PreviousLessonContext | undefined =
+      params.pPreviousLesson ||
+      (linkedPrevProj
+        ? {
+            id: linkedPrevProj.id,
+            topic: linkedPrevProj.topic,
+            subTopics: linkedPrevProj.subTopics,
+            lessonSummary: linkedPrevProj.lessonSummary,
+          }
+        : undefined);
+
     setIsGenerating(true);
     setStudioMessage('');
 
@@ -819,6 +1275,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: params.pTopic,
+          subTopics: effectiveSubs,
+          previousLesson,
           projectName: params.pName,
           ageGroup: params.pAge,
           language: params.pLang,
@@ -843,6 +1301,8 @@ export default function App() {
         scriptData = {
           scenes: generateScenePlan({
             topic: params.pTopic,
+            subTopics: effectiveSubs,
+            previousLesson,
             ageGroup: params.pAge,
             language: params.pLang,
             durationSec: params.pDur,
@@ -860,10 +1320,35 @@ export default function App() {
 
       const now = new Date().toISOString();
       const projId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const hwPack = generateChapterHomeworkPack({
+        projectId: projId,
+        projectName: params.pName || params.pTopic.slice(0, 60),
+        mainTopic: params.pTopic,
+        subTopics: effectiveSubs,
+        previousLesson,
+        teacherName: char.name.split('(')[0].trim(),
+        studentName: secChar?.name.split('(')[0].trim() || 'Anaya',
+        ageGroup: params.pAge,
+        language: params.pLang,
+      });
+
+      setHomeworkPacks((prev) => [hwPack, ...prev.filter((h) => h.id !== hwPack.id)]);
+      saveHomeworkPackLocal(hwPack);
+      syncHomeworkToServer(hwPack);
+      if (user) {
+        void saveHomeworkPackToFirestore(hwPack, user.uid).catch(() => {});
+      }
+
       const newProject: VideoProject = {
         id: projId,
         name: params.pName || params.pTopic.slice(0, 60),
         topic: params.pTopic,
+        subTopics: hwPack.subTopics,
+        ...(previousLesson?.id ? { previousProjectId: previousLesson.id } : {}),
+        ...(previousLesson?.topic ? { previousTopic: previousLesson.topic } : {}),
+        lessonSummary: hwPack.lessonSummary,
+        homeworkId: hwPack.id,
         ageGroup: params.pAge,
         language: params.pLang,
         durationSec: params.pDur,
@@ -915,7 +1400,7 @@ export default function App() {
         setActiveTab('timeline');
       }
       setStudioMessage(
-        `Project "${newProject.name}" saved permanently with ${newProject.scenes.length} consistent scenes.`
+        `Video "${newProject.name}" created with ${newProject.scenes.length} classroom scenes + mixed Homework & Answers stored in Admin Panel!`
       );
       return newProject;
     } catch (err) {
@@ -966,11 +1451,18 @@ export default function App() {
       setTopic(result.title);
       setProjectName(result.title);
       setAutoTopic(result.title);
+      const extractedSubs = result.sections
+        .map((s) => s.heading.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+      if (extractedSubs.length > 0) {
+        setSubTopicsText(extractedSubs.join(', '));
+      }
       setManualOutlineText(
         result.sections.map((s) => `## ${s.heading}\n${s.content}`).join('\n\n')
       );
       setStudioMessage(
-        `Loaded ${result.fileType} "${result.fileName}" (${result.sections.length} structured lesson sections). Choose Manual or Automatic video generation.`
+        `Loaded ${result.fileType} "${result.fileName}" (${result.sections.length} sub-topics extracted). Teacher & Student mascots matched automatically!`
       );
     } catch (err) {
       setDocError(err instanceof Error ? err.message : 'Unable to parse uploaded document.');
@@ -983,10 +1475,13 @@ export default function App() {
     e.preventDefault();
     unlockStudioAudioContext();
     const cleanTopic = topic.trim() || parsedDoc?.title || 'What is Artificial Intelligence?';
+    const subs = parseSubTopicsInput(subTopicsText);
     const customSections = parseOutlineTextToSections(manualOutlineText, cleanTopic) || parsedDoc?.sections;
     await buildAndRenderProject({
       pName: projectName.trim() || cleanTopic,
       pTopic: cleanTopic,
+      pSubTopics: subs,
+      pPreviousProjectId: previousProjectId || undefined,
       pAge: ageGroup,
       pLang: language,
       pDur: durationSec,
@@ -1007,17 +1502,22 @@ export default function App() {
   const runAutoCreate = async (overrideDoc?: ParsedDocument | null) => {
     unlockStudioAudioContext();
     const activeDoc = overrideDoc !== undefined ? overrideDoc : parsedDoc;
-    const cleanTopic = (activeDoc?.title || autoTopic.trim() || topic.trim() || 'What is AI?').trim();
-    const isCode = /\b(code|coding|python|robot)\b/i.test(cleanTopic);
-    const chosenChar = isCode ? DEFAULT_CHARACTERS[1] : DEFAULT_CHARACTERS[0];
-    const coChar = isCode ? DEFAULT_CHARACTERS[0] : DEFAULT_CHARACTERS[1];
+    const cleanTopic = (activeDoc?.title || autoTopic.trim() || topic.trim() || 'What is Artificial Intelligence?').trim();
+    const subs =
+      activeDoc?.sections.map((s) => s.heading.trim()).filter(Boolean) ||
+      parseSubTopicsInput(subTopicsText);
+    const matched = selectTeacherStudentMascotPair(cleanTopic, subs, ageGroup);
+    const chosenChar = characters.find((c) => c.id === matched.primaryId) || characters[0];
+    const coChar = characters.find((c) => c.id === matched.secondaryId) || characters[1];
     const autoSections =
       activeDoc?.sections || parseOutlineTextToSections(manualOutlineText, cleanTopic);
-    const autoDur = autoSections && autoSections.length >= 5 ? Math.min(120, autoSections.length * 10) : 30;
+    const autoDur = Math.max(45, Math.min(180, subs.length * 16 + 24));
     await buildAndRenderProject({
       pName: cleanTopic,
       pTopic: cleanTopic,
-      pAge: '7-9',
+      pSubTopics: subs,
+      pPreviousProjectId: previousProjectId || undefined,
+      pAge: ageGroup || '7-9',
       pLang: language || 'English',
       pDur: autoDur,
       pRatio: '16:9',
@@ -1027,7 +1527,7 @@ export default function App() {
       pSecondaryCharId: coChar.id,
       pTwoWay: true,
       pVoice: chosenChar.voiceStyle,
-      pTemplateId: isCode ? 'tpl-coding-basics' : 'tpl-what-is-ai',
+      pTemplateId: matched.primaryId === 'char-chiku-mascot' ? 'tpl-what-is-ai' : 'tpl-coding-basics',
       sourceTitle: activeDoc?.title || cleanTopic,
       sourceSections: autoSections,
       startRender: true,
@@ -1037,6 +1537,36 @@ export default function App() {
   const handleAutoCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     await runAutoCreate();
+  };
+
+  const handleToggleHomeworkCompleted = (homeworkId: string) => {
+    let nextStatus = false;
+    setHomeworkPacks((prev) =>
+      prev.map((hw) => {
+        if (hw.id !== homeworkId) return hw;
+        nextStatus = !hw.completedForNextDay;
+        const updated: HomeworkPack = {
+          ...hw,
+          completedForNextDay: nextStatus,
+          updatedAt: new Date().toISOString(),
+        };
+        saveHomeworkPackLocal(updated);
+        return updated;
+      })
+    );
+    updateHomeworkOnServer(homeworkId, { completedForNextDay: nextStatus });
+    if (user) {
+      void updateHomeworkStatusInFirestore(homeworkId, nextStatus).catch(() => {});
+    }
+  };
+
+  const handleDeleteHomework = (homeworkId: string) => {
+    setHomeworkPacks((prev) => prev.filter((hw) => hw.id !== homeworkId));
+    deleteHomeworkPackLocal(homeworkId);
+    deleteHomeworkOnServer(homeworkId);
+    if (user) {
+      void deleteHomeworkPackFromFirestore(homeworkId).catch(() => {});
+    }
   };
 
   const handleRenderActiveProject = async () => {
@@ -1479,18 +2009,30 @@ export default function App() {
         {/* Studio Notifications */}
         {(studioMessage || authError) && (
           <div className="px-4 sm:px-6 pt-4">
-            <div className="bg-white border border-[#25B9E6] rounded-lg px-4 py-2.5 flex items-center justify-between text-xs text-[#071B4D]">
+            <div className="bg-white border border-[#25B9E6] rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#071B4D]">
               <span>{authError || studioMessage}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setStudioMessage('');
-                  setAuthError('');
-                }}
-                className="text-slate-400 hover:text-[#071B4D]"
-              >
-                Dismiss
-              </button>
+              <div className="flex items-center gap-3">
+                {homeworkPacks.length > 0 && studioMessage.toLowerCase().includes('homework') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('admin')}
+                    className="inline-flex items-center gap-1 font-bold text-[#071B4D] underline hover:text-[#25B9E6]"
+                  >
+                    <BookCheck className="w-3.5 h-3.5 text-[#25B9E6]" />
+                    Open Homework Bank
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioMessage('');
+                    setAuthError('');
+                  }}
+                  className="text-slate-400 hover:text-[#071B4D]"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1531,12 +2073,38 @@ export default function App() {
                 </div>
 
                 <div className="lg:col-span-5">
-                  <div className="rounded-xl overflow-hidden border border-slate-200 aspect-video bg-[#071B4D]">
+                  <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-video bg-[#071B4D]">
                     <img
-                      src="/src/assets/images/env_future_classroom_1797585183620.jpg"
-                      alt="NATTON Junior Future Learning Classroom"
+                      src="/assets/aistudio/Colorful_Sunlit_Classroom_Scene_e6f5400a.png"
+                      alt="NATTON Junior Sunlit Green-Board Classroom"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-x-[32%] top-[31%] bottom-[44%] flex flex-col items-center justify-center text-center px-2 pointer-events-none">
+                      <p className="text-[10px] font-bold tracking-wide text-[#FFE082] uppercase">
+                        Visual Concept Studio
+                      </p>
+                      <p className="text-xs sm:text-sm font-bold text-white leading-tight mt-0.5">
+                        Learn with Chiku, Anaya &amp; Ajji
+                      </p>
+                    </div>
+                    <img
+                      src="/assets/mascot/chiku_point.png"
+                      alt="Chiku"
+                      referrerPolicy="no-referrer"
+                      className="absolute left-3 bottom-1 h-[54%] w-auto object-contain pointer-events-none drop-shadow-md"
+                    />
+                    <img
+                      src="/assets/mascot/anaya_wave.png"
+                      alt="Anaya"
+                      referrerPolicy="no-referrer"
+                      className="absolute right-16 bottom-1 h-[56%] w-auto object-contain pointer-events-none drop-shadow-md"
+                    />
+                    <img
+                      src="/assets/mascot/ajji_stand.png"
+                      alt="Ajji"
+                      referrerPolicy="no-referrer"
+                      className="absolute right-2 bottom-1 h-[58%] w-auto object-contain pointer-events-none drop-shadow-md"
                     />
                   </div>
                 </div>
@@ -1565,6 +2133,42 @@ export default function App() {
                     </p>
                   </div>
                 ))}
+              </div>
+
+              {/* Cross-Device Cloud Sync Banner */}
+              <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#071B4D] text-[#25B9E6] flex items-center justify-center shrink-0">
+                    <Cloud className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#071B4D]">
+                      {user
+                        ? `All-Device Cloud Sync Active (${user.displayName || user.email})`
+                        : 'Cross-Device Video & Homework Storage'}
+                    </p>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {user
+                        ? 'Your recorded classes, scenes, and homework packs stay synced across phone, tablet, and laptop.'
+                        : 'Saved on this device & workspace server. Sign in with Google to sync automatically across every phone, tablet, and computer.'}
+                    </p>
+                  </div>
+                </div>
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError('');
+                      void signInWithGoogle().catch((err) => {
+                        setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled.');
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-[#25B9E6]" />
+                    Sync Across All Devices
+                  </button>
+                )}
               </div>
 
               {/* Cross-Device Responsive Video Gallery */}
@@ -1609,6 +2213,9 @@ export default function App() {
                 onPrepareMp4OnDevice={(proj) => {
                   unlockStudioAudioContext();
                   void hydrateProjectMp4OnThisDevice(proj);
+                }}
+                onDownloadStudyPack={(proj, format) => {
+                  void handleDownloadStudyPack(proj, format);
                 }}
                 onNotice={(msg) => setStudioMessage(msg)}
               />
@@ -1721,15 +2328,71 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-[#071B4D] mb-1">
-                        Educational Topic
+                        Main Chapter Topic
                       </label>
                       <input
                         required
                         value={topic}
-                        onChange={(e) => setTopic(e.target.value)}
-                        placeholder="e.g. What is Artificial Intelligence?"
+                        onChange={(e) => {
+                          setTopic(e.target.value);
+                          setAutoTopic(e.target.value);
+                        }}
+                        placeholder="e.g. Photosynthesis & Plant Food, Fractions, or What is Artificial Intelligence?"
                         className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
                       />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                        Sub-Topics of This Chapter (Comma or New-Line Separated — Auto-Builds Concepts, In-Between Quiz/Blanks &amp; Next-Day Homework)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={subTopicsText}
+                        onChange={(e) => setSubTopicsText(e.target.value)}
+                        placeholder="e.g. Chlorophyll & Sunlight, Water & Carbon Dioxide, Sugar & Oxygen Output"
+                        className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 rounded-xl border border-[#25B9E6]/40 bg-[#F5FAFD] p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#071B4D]">
+                          <Link2 className="w-4 h-4 text-[#25B9E6]" />
+                          Next-Chapter Revision Bridge (Revise Previous Video First &amp; Interlink)
+                        </div>
+                        {projects.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviousProjectId((prev) => (prev ? '' : projects[0].id))
+                            }
+                            className="text-[11px] font-semibold text-[#071B4D] underline hover:text-[#25B9E6]"
+                          >
+                            {previousProjectId ? 'Clear Link' : `Link Last Chapter ("${projects[0].topic.slice(0, 28)}")`}
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        value={previousProjectId}
+                        onChange={(e) => setPreviousProjectId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-[#071B4D]"
+                      >
+                        <option value="">None — Fresh Chapter Start (No Prior Revision Scene)</option>
+                        {projects.map((p) => {
+                          const linkedHw = homeworkPacks.find((h) => h.projectId === p.id || h.id === p.homeworkId);
+                          const hwTag = linkedHw
+                            ? linkedHw.completedForNextDay
+                              ? ' [HW Completed]'
+                              : ' [HW Pending]'
+                            : '';
+                          return (
+                            <option key={p.id} value={p.id}>
+                              Revise "{p.topic}" first{p.subTopics && p.subTopics.length > 0 ? ` (${p.subTopics.slice(0, 2).join(', ')})` : ''}{hwTag}
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
 
                     <div className="sm:col-span-2">
@@ -1737,7 +2400,7 @@ export default function App() {
                         Manual Lesson Points / Script Outline (Optional — auto-filled when uploading PDF/PPT/Word)
                       </label>
                       <textarea
-                        rows={4}
+                        rows={3}
                         value={manualOutlineText}
                         onChange={(e) => setManualOutlineText(e.target.value)}
                         placeholder={'Write manual sections or edit extracted PDF/PPT/Word text here:\n## Slide 1: What is Solar Energy?\nSunlight can be captured by solar panels to power homes cleanly.'}
@@ -1804,13 +2467,39 @@ export default function App() {
                     </select>
                   </div>
 
+                  <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-[#F5FAFD] p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#071B4D]">
+                        <GraduationCap className="w-4 h-4 text-[#F47B32]" />
+                        Teacher &amp; Student Classroom Mascot Pair
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#071B4D] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoMatchMascots}
+                          onChange={(e) => setAutoMatchMascots(e.target.checked)}
+                          className="accent-[#071B4D]"
+                        />
+                        Auto-match Teacher from Topic
+                      </label>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {autoMatchMascots
+                        ? mascotMatchPreview.matchReason
+                        : 'Manual Teacher & Student mascot selection active.'}
+                    </p>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-[#071B4D] mb-1">
-                      Locked Character Reference
+                      Teacher Mascot (Primary Host)
                     </label>
                     <select
                       value={selectedCharacterId}
-                      onChange={(e) => setSelectedCharacterId(e.target.value)}
+                      onChange={(e) => {
+                        setAutoMatchMascots(false);
+                        setSelectedCharacterId(e.target.value);
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                     >
                       {characters.map((c) => (
@@ -1844,19 +2533,22 @@ export default function App() {
                         onChange={(e) => setTwoWayDialogueEnabled(e.target.checked)}
                         className="accent-[#25B9E6]"
                       />
-                      Two-Way Character Dialogue (Co-Host)
+                      Teacher–Student Communication (Co-Host)
                     </label>
                     <select
                       value={secondaryCharacterId}
                       disabled={!twoWayDialogueEnabled}
-                      onChange={(e) => setSecondaryCharacterId(e.target.value)}
+                      onChange={(e) => {
+                        setAutoMatchMascots(false);
+                        setSecondaryCharacterId(e.target.value);
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white disabled:opacity-50"
                     >
                       {characters
                         .filter((c) => c.id !== selectedCharacterId)
                         .map((c) => (
                           <option key={c.id} value={c.id}>
-                            Co-Host: {c.name}
+                            Student / Co-Host: {c.name}
                           </option>
                         ))}
                     </select>
@@ -1967,7 +2659,7 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <p className="text-xs text-slate-500">
-                        Unlimited project generation — subject to available processing resources.
+                        Includes Teacher–Student communication, in-between Quiz/Blanks answer reveals, ending Summary, and Admin Homework Word/PDF export.
                       </p>
                       <button
                         type="submit"
@@ -1998,16 +2690,19 @@ export default function App() {
                     <h3 className="font-display text-lg font-bold">
                       {parsedDoc
                         ? 'Auto Generate from Uploaded Document or Topic'
-                        : 'Enter One Topic — Studio Decides Everything'}
+                        : 'Enter Chapter Topic — Studio Builds Full Classroom Lesson'}
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Automatically selects the script, two-way cartoon hosts, voices, lip-sync, subtitles, NATTON intro/outro, and renders the MP4.
+                      Automatically matches Teacher &amp; Student mascots, explains every sub-topic on the chalkboard, adds in-between Quiz/Fill-Blank reveals, summarizes the video, and saves mixed Homework + Answers in Admin Panel.
                     </p>
                     <input
                       required={!parsedDoc}
                       value={autoTopic}
-                      onChange={(e) => setAutoTopic(e.target.value)}
-                      placeholder="e.g. What is AI?"
+                      onChange={(e) => {
+                        setAutoTopic(e.target.value);
+                        setTopic(e.target.value);
+                      }}
+                      placeholder="e.g. Photosynthesis in Plants"
                       className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white text-[#071B4D] focus:outline-none"
                     />
                     <button
@@ -2020,30 +2715,48 @@ export default function App() {
                     </button>
                   </form>
 
-                  {/* Active Cast Card */}
+                  {/* Active Teacher + Student Cast Card */}
                   <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                     <h4 className="font-display text-sm font-bold text-[#071B4D]">
-                      Selected Cast Continuity
+                      Matched Classroom Pair
                     </h4>
-                    <div className="flex items-center gap-3">
-                      <img
-                        src={
-                          (characters.find((c) => c.id === selectedCharacterId) || characters[0])
-                            .referenceImage
-                        }
-                        alt="Selected character"
-                        referrerPolicy="no-referrer"
-                        className="w-14 h-14 rounded-lg object-cover border border-[#25B9E6]"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#071B4D] truncate">
-                          {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {(characters.find((c) => c.id === selectedCharacterId) || characters[0]).characterCode}
-                        </p>
+                    {[
+                      {
+                        role: 'Teacher',
+                        char: characters.find((c) => c.id === selectedCharacterId) || characters[0],
+                      },
+                      ...(twoWayDialogueEnabled
+                        ? [
+                            {
+                              role: 'Student',
+                              char:
+                                characters.find(
+                                  (c) => c.id === secondaryCharacterId && c.id !== selectedCharacterId
+                                ) || characters[1],
+                            },
+                          ]
+                        : []),
+                    ].map(({ role, char: c }) => (
+                      <div key={role} className="flex items-center gap-3">
+                        <img
+                          src={c.referenceImage}
+                          alt={c.name}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-lg object-cover border border-[#25B9E6]"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-[#25B9E6]">
+                            {role}
+                          </p>
+                          <p className="text-xs font-bold text-[#071B4D] truncate">
+                            {c.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {c.characterCode}
+                          </p>
+                        </div>
                       </div>
-                    </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -2072,6 +2785,7 @@ export default function App() {
               allCharacters={characters}
               brandSettings={brandSettings}
               renderJob={activeJob}
+              linkedHomework={activeLinkedHomework}
               activeSceneIndex={activeSceneIndex}
               onSelectScene={setActiveSceneIndex}
               onUpdateProject={handleUpdateProject}
@@ -2079,6 +2793,7 @@ export default function App() {
               onReorderScenes={handleReorderScenes}
               onRegenerateSingleScene={(idx) => void handleRegenerateSingleScene(idx)}
               onRenderFullVideo={() => void handleRenderActiveProject()}
+              onOpenHomeworkBank={() => setActiveTab('admin')}
               isRegeneratingScene={isRegeneratingScene}
             />
           )}
@@ -2100,6 +2815,11 @@ export default function App() {
               capabilities={capabilities}
               providers={providers}
               brandSettings={brandSettings}
+              homeworkPacks={homeworkPacks}
+              adminAuthenticated={Boolean(adminToken)}
+              adminUsername={adminUsername}
+              onAdminLogin={handleAdminLogin}
+              onAdminLogout={handleAdminLogout}
               isAdminUser={isAdminUser}
               userEmail={user?.email || null}
               onControlJob={(id, act) => void handleControlJob(id, act)}
@@ -2126,6 +2846,8 @@ export default function App() {
                   void saveBrandSettingsToFirestore(next, user.uid).catch(() => {});
                 }
               }}
+              onToggleHomeworkCompleted={handleToggleHomeworkCompleted}
+              onDeleteHomework={handleDeleteHomework}
               onWatchJobProject={(projId) => {
                 const match = projects.find((p) => p.id === projId);
                 if (match) {
@@ -2168,6 +2890,9 @@ export default function App() {
             onPrepareMp4={() => {
               unlockStudioAudioContext();
               void hydrateProjectMp4OnThisDevice(watchProject);
+            }}
+            onDownloadStudyPack={(format) => {
+              void handleDownloadStudyPack(watchProject, format);
             }}
           />
         );

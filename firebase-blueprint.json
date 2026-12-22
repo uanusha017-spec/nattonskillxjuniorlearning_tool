@@ -73,6 +73,11 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 140 },
         "topic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "subTopics": { "type": "array", "description": "Bounded list of up to 20 chapter sub-topics." },
+        "previousProjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "previousTopic": { "type": "string", "maxLength": 300 },
+        "lessonSummary": { "type": "string", "maxLength": 1500 },
+        "homeworkId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ageGroup": { "type": "string", "enum": ["4-6", "7-9", "10-12", "13-15", "Beginner", "Intermediate"] },
         "language": { "type": "string", "enum": ["English", "Kannada", "English + Kannada"] },
         "durationSec": { "type": "number" },
@@ -100,6 +105,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "topic", "ageGroup", "language", "durationSec", "aspectRatio", "characterId", "voiceStyle", "templateId", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "HomeworkPack": {
+      "title": "HomeworkPack",
+      "description": "Chapter summary, homework questions, and study deck notes synced across devices.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mainTopic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "subTopics": { "type": "array", "description": "Bounded list of up to 20 sub-topics." },
+        "previousProjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "previousTopic": { "type": "string", "maxLength": 300 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ageGroup": { "type": "string", "enum": ["4-6", "7-9", "10-12", "13-15", "Beginner", "Intermediate"] },
+        "language": { "type": "string", "enum": ["English", "Kannada", "English + Kannada"] },
+        "lessonSummary": { "type": "string", "maxLength": 1500 },
+        "items": { "type": "array", "description": "Homework questions & answers (max 40)." },
+        "studyConceptNotes": { "type": "array", "description": "Study concept notes (max 20)." },
+        "studyVocabulary": { "type": "array", "description": "Study vocabulary glossary (max 30)." },
+        "studyFunFact": { "type": "string", "maxLength": 800 },
+        "studyActivity": { "type": "string", "maxLength": 800 },
+        "studyPracticeItems": { "type": "array", "description": "Companion practice questions (max 40)." },
+        "completedForNextDay": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "projectName", "mainTopic", "subTopics", "teacherName", "studentName", "ageGroup", "language", "lessonSummary", "items", "completedForNextDay", "ownerId", "createdAt", "updatedAt"]
     },
     "ProjectScene": {
       "title": "ProjectScene",
@@ -166,7 +200,7 @@
     },
     "VideoProviderConfig": {
       "title": "VideoProviderConfig",
-      "description": "Modular AI video and inference engine configuration controlled from Admin Panel.",
+      "description": "Modular AI inference and rendering providers.",
       "type": "object",
       "properties": {
         "providerKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -205,6 +239,10 @@
     "/projects/{projectId}/scenes/{sceneId}": {
       "schema": { "$ref": "#/entities/ProjectScene" },
       "description": "Ordered scenes belonging to a video project."
+    },
+    "/homeworkPacks/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkPack" },
+      "description": "Homework packs and study decks owned by creators for cross-device sync."
     },
     "/courses/{courseId}": {
       "schema": { "$ref": "#/entities/CourseSeries" },

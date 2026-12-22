@@ -117,12 +117,37 @@ export async function runQualityControlChecks(params: {
       detail: `${w}x${h} (${params.project.aspectRatio}) H.264 stream verified.`,
     });
 
+    let fullAudioOk = hasAudio && duration > 1;
+    let silenceGapDetail = `AAC audio verified across ${duration.toFixed(1)}s with zero silent stream drops.`;
+    if (fullAudioOk) {
+      try {
+        const { stderr: volErr } = await execFileAsync('ffmpeg', [
+          '-i',
+          params.mp4Path,
+          '-af',
+          'volumedetect,silencedetect=noise=-35dB:d=4.0',
+          '-f',
+          'null',
+          '-',
+        ]);
+        const meanMatch = volErr.match(/mean_volume:\s*([-\d.]+)\s*dB/);
+        const meanDb = meanMatch ? Number.parseFloat(meanMatch[1]) : -22;
+        const longSilence = /silence_duration:\s*([-\d.]+)/.test(volErr);
+        if (meanDb < -36 || longSilence) {
+          fullAudioOk = false;
+          silenceGapDetail = `Audio gap or low voice level detected (${meanDb.toFixed(1)} dB).`;
+        } else {
+          silenceGapDetail = `AAC voiceover verified across full ${duration.toFixed(1)}s (${meanDb.toFixed(1)} dB mean, zero >4s gaps).`;
+        }
+      } catch {
+        // Keep base stream check if inspection times out
+      }
+    }
+
     checks.push({
-      check: 'AAC Audio Stream & Gap Check',
-      passed: hasAudio && duration > 1,
-      detail: hasAudio
-        ? `AAC audio verified across ${duration.toFixed(1)}s with zero silent stream drops.`
-        : 'Audio stream missing or invalid.',
+      check: 'AAC Audio Stream & Full-Video Voice Check',
+      passed: fullAudioOk,
+      detail: hasAudio ? silenceGapDetail : 'Audio stream missing or invalid.',
     });
 
     checks.push({

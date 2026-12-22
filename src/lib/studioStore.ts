@@ -16,11 +16,16 @@ import type {
   CharacterProfile,
   CourseSeries,
   DialogueTurn,
+  HomeworkPack,
+  HomeworkQuestionItem,
   SceneItem,
+  StudyConceptNote,
+  StudyVocabularyItem,
   VideoProject,
   VideoProviderConfig,
 } from '../types/studio.ts';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
+import { normalizeCharacterId, resolveEnvironmentUrl } from './mascotHelper.ts';
 
 const VALID_TRANSITIONS = new Set(['Crossfade', 'Slide Cyan', 'Zoom In', 'Clean Cut']);
 const VALID_SFX = new Set(['Chime', 'Spark', 'Pop', 'Celebration', 'None']);
@@ -81,22 +86,22 @@ export async function fetchUserProjects(uid: string): Promise<VideoProject[]> {
             visualPrompt: sd.visualPrompt || '',
             structuredPrompt: {
               characterIdentity: data.characterId,
-              characterReference: sd.characterImage || '/src/assets/images/mascot_junior_robot_1797585176324.jpg',
+              characterReference: sd.characterImage && !sd.characterImage.includes('mascot_junior_robot') ? sd.characterImage : '/assets/mascot/chiku_stand.png',
               characterClothing: '',
-              environment: 'NATTON Future Learning World',
-              action: 'Explaining concept',
+              environment: 'Sunlit Green-Board Classroom',
+              action: 'Explaining concept on classroom green board',
               emotion: sd.emotion || 'Friendly',
               camera: sd.cameraStyle || 'Medium shot',
-              lighting: 'Soft studio lighting',
+              lighting: 'Warm sunlit classroom lighting',
               composition: data.aspectRatio,
               brandPalette: 'NATTON Navy, Cyan, Turquoise, Orange',
-              animation: 'Two-way cartoon dialogue with lip-sync',
+              animation: 'BYJU\'S-style two-way cartoon dialogue with lip-sync',
               durationSec: Number(sd.durationSec || 6),
               aspectRatio: data.aspectRatio,
               negativePrompt: '',
             },
-            environmentImage: sd.environmentImage || '/src/assets/images/env_future_classroom_1797585183620.jpg',
-            characterImage: sd.characterImage || '/src/assets/images/mascot_junior_robot_1797585176324.jpg',
+            environmentImage: resolveEnvironmentUrl(sd.environmentImage),
+            characterImage: sd.characterImage && !sd.characterImage.includes('mascot_junior_robot') && !sd.characterImage.includes('char_') ? sd.characterImage : '/assets/mascot/chiku_stand.png',
             cameraStyle: sd.cameraStyle || 'Medium shot',
             emotion: sd.emotion || 'Friendly',
             transitionType: trans as SceneItem['transitionType'],
@@ -111,14 +116,19 @@ export async function fetchUserProjects(uid: string): Promise<VideoProject[]> {
         id: docSnap.id,
         name: data.name,
         topic: data.topic,
+        ...(Array.isArray(data.subTopics) ? { subTopics: data.subTopics as string[] } : {}),
+        ...(data.previousProjectId ? { previousProjectId: String(data.previousProjectId) } : {}),
+        ...(data.previousTopic ? { previousTopic: String(data.previousTopic) } : {}),
+        ...(data.lessonSummary ? { lessonSummary: String(data.lessonSummary) } : {}),
+        ...(data.homeworkId ? { homeworkId: String(data.homeworkId) } : {}),
         ageGroup: data.ageGroup,
         language: data.language,
         durationSec: Number(data.durationSec || 30),
         aspectRatio: data.aspectRatio,
         resolution: data.resolution || '720p',
         fps: Number(data.fps || 24),
-        characterId: data.characterId,
-        ...(data.secondaryCharacterId ? { secondaryCharacterId: data.secondaryCharacterId } : {}),
+        characterId: normalizeCharacterId(data.characterId),
+        ...(data.secondaryCharacterId ? { secondaryCharacterId: normalizeCharacterId(data.secondaryCharacterId) } : {}),
         twoWayDialogueEnabled: data.twoWayDialogueEnabled ?? true,
         voiceStyle: data.voiceStyle,
         templateId: data.templateId,
@@ -155,7 +165,7 @@ export async function saveProjectToFirestore(project: VideoProject, uid: string)
 
     const safeName = (project.name || project.topic || 'NATTON Lesson').trim().slice(0, 140) || 'NATTON Lesson';
     const safeTopic = (project.topic || project.name || 'Educational Topic').trim().slice(0, 300) || 'Educational Topic';
-    const safeCharId = sanitizeId(project.characterId, 'char-junior-bot');
+    const safeCharId = sanitizeId(project.characterId, 'char-chiku-mascot');
     const safeSecCharId = project.secondaryCharacterId
       ? sanitizeId(project.secondaryCharacterId, '')
       : '';
@@ -165,10 +175,34 @@ export async function saveProjectToFirestore(project: VideoProject, uid: string)
         ? project.episodeNumber
         : undefined;
 
+    const safeSubTopics = Array.isArray(project.subTopics)
+      ? project.subTopics
+          .map((s) => String(s || '').trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 20)
+      : undefined;
+    const safePrevProjId = project.previousProjectId
+      ? sanitizeId(project.previousProjectId, '')
+      : '';
+    const safePrevTopic = project.previousTopic
+      ? String(project.previousTopic).trim().slice(0, 300)
+      : '';
+    const safeLessonSummary = project.lessonSummary
+      ? String(project.lessonSummary).trim().slice(0, 1500)
+      : '';
+    const safeHomeworkId = project.homeworkId
+      ? sanitizeId(project.homeworkId, '')
+      : '';
+
     if (existingSnap.exists()) {
       await updateDoc(projectRef, {
         name: safeName,
         topic: safeTopic,
+        ...(safeSubTopics ? { subTopics: safeSubTopics } : {}),
+        ...(safePrevProjId ? { previousProjectId: safePrevProjId } : {}),
+        ...(safePrevTopic ? { previousTopic: safePrevTopic } : {}),
+        ...(safeLessonSummary ? { lessonSummary: safeLessonSummary } : {}),
+        ...(safeHomeworkId ? { homeworkId: safeHomeworkId } : {}),
         ageGroup: project.ageGroup,
         language: project.language,
         durationSec: Math.min(3600, Math.max(10, Number(project.durationSec) || 30)),
@@ -195,6 +229,11 @@ export async function saveProjectToFirestore(project: VideoProject, uid: string)
     batch.set(projectRef, {
       name: safeName,
       topic: safeTopic,
+      ...(safeSubTopics ? { subTopics: safeSubTopics } : {}),
+      ...(safePrevProjId ? { previousProjectId: safePrevProjId } : {}),
+      ...(safePrevTopic ? { previousTopic: safePrevTopic } : {}),
+      ...(safeLessonSummary ? { lessonSummary: safeLessonSummary } : {}),
+      ...(safeHomeworkId ? { homeworkId: safeHomeworkId } : {}),
       ageGroup: project.ageGroup,
       language: project.language,
       durationSec: Math.min(3600, Math.max(10, Number(project.durationSec) || 30)),
@@ -286,15 +325,26 @@ export async function updateProjectMetadataInFirestore(
     const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (patch.name !== undefined) payload.name = patch.name.trim().slice(0, 140) || 'NATTON Lesson';
     if (patch.topic !== undefined) payload.topic = patch.topic.trim().slice(0, 300) || 'Lesson';
+    if (patch.subTopics !== undefined) {
+      payload.subTopics = patch.subTopics.map((s) => s.trim().slice(0, 120)).filter(Boolean).slice(0, 20);
+    }
+    if (patch.previousProjectId !== undefined && patch.previousProjectId) {
+      payload.previousProjectId = sanitizeId(patch.previousProjectId, '');
+    }
+    if (patch.previousTopic !== undefined) payload.previousTopic = patch.previousTopic.slice(0, 300);
+    if (patch.lessonSummary !== undefined) payload.lessonSummary = patch.lessonSummary.slice(0, 1500);
+    if (patch.homeworkId !== undefined && patch.homeworkId) {
+      payload.homeworkId = sanitizeId(patch.homeworkId, '');
+    }
     if (patch.ageGroup !== undefined) payload.ageGroup = patch.ageGroup;
     if (patch.language !== undefined) payload.language = patch.language;
     if (patch.durationSec !== undefined) payload.durationSec = Math.min(3600, Math.max(10, patch.durationSec));
     if (patch.aspectRatio !== undefined) payload.aspectRatio = patch.aspectRatio;
     if (patch.resolution !== undefined) payload.resolution = patch.resolution;
     if (patch.fps !== undefined) payload.fps = Math.min(60, Math.max(15, patch.fps));
-    if (patch.characterId !== undefined) payload.characterId = sanitizeId(patch.characterId, 'char-junior-bot');
+    if (patch.characterId !== undefined) payload.characterId = sanitizeId(patch.characterId, 'char-chiku-mascot');
     if (patch.secondaryCharacterId !== undefined) {
-      payload.secondaryCharacterId = sanitizeId(patch.secondaryCharacterId, 'char-aarav-coder');
+      payload.secondaryCharacterId = sanitizeId(patch.secondaryCharacterId, 'char-anaya-girl');
     }
     if (patch.twoWayDialogueEnabled !== undefined) payload.twoWayDialogueEnabled = patch.twoWayDialogueEnabled;
     if (patch.voiceStyle !== undefined) payload.voiceStyle = patch.voiceStyle.slice(0, 80);
@@ -401,7 +451,7 @@ export async function fetchUserCharacters(uid: string): Promise<CharacterProfile
         personality: data.personality || '',
         speakingStyle: data.speakingStyle || '',
         description: data.description || '',
-        referenceImage: data.referenceImage || '/src/assets/images/mascot_junior_robot_1797585176324.jpg',
+        referenceImage: data.referenceImage && !data.referenceImage.includes('mascot_junior_robot') ? data.referenceImage : '/assets/mascot/chiku_stand.png',
         negativePrompt: data.negativePrompt || '',
         seed: data.seed || '',
         isLocked: Boolean(data.isLocked),
@@ -535,5 +585,168 @@ export async function saveProviderToFirestore(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+function sanitizeHomeworkItems(items?: HomeworkQuestionItem[]): HomeworkQuestionItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 40).map((it, idx) => ({
+    id: sanitizeId(it.id, `hw_q_${idx + 1}`),
+    type: it.type === 'fill_blank' || it.type === 'short_qa' ? it.type : 'mcq',
+    subTopic: String(it.subTopic || 'Concept').slice(0, 120),
+    question: String(it.question || '').slice(0, 400),
+    ...(Array.isArray(it.options) && it.options.length > 0
+      ? { options: it.options.slice(0, 6).map((o) => String(o || '').slice(0, 160)) }
+      : {}),
+    answer: String(it.answer || '').slice(0, 400),
+    explanation: String(it.explanation || '').slice(0, 400),
+  }));
+}
+
+function sanitizeConceptNotes(notes?: StudyConceptNote[]): StudyConceptNote[] | undefined {
+  if (!Array.isArray(notes) || notes.length === 0) return undefined;
+  return notes.slice(0, 20).map((n) => ({
+    subTopic: String(n.subTopic || '').slice(0, 120),
+    keyPoint: String(n.keyPoint || '').slice(0, 120),
+    teacherExplanation: String(n.teacherExplanation || '').slice(0, 500),
+    realWorldExample: String(n.realWorldExample || '').slice(0, 400),
+  }));
+}
+
+function sanitizeVocabulary(vocab?: StudyVocabularyItem[]): StudyVocabularyItem[] | undefined {
+  if (!Array.isArray(vocab) || vocab.length === 0) return undefined;
+  return vocab.slice(0, 30).map((v) => ({
+    term: String(v.term || '').slice(0, 80),
+    meaning: String(v.meaning || '').slice(0, 240),
+  }));
+}
+
+export async function fetchUserHomeworkPacks(uid: string): Promise<HomeworkPack[]> {
+  const path = 'homeworkPacks';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(60));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          projectId: String(data.projectId || ''),
+          projectName: String(data.projectName || data.mainTopic || 'NATTON Lesson'),
+          mainTopic: String(data.mainTopic || 'Educational Chapter'),
+          subTopics: Array.isArray(data.subTopics) ? (data.subTopics as string[]) : [],
+          ...(data.previousProjectId ? { previousProjectId: String(data.previousProjectId) } : {}),
+          ...(data.previousTopic ? { previousTopic: String(data.previousTopic) } : {}),
+          teacherName: String(data.teacherName || 'Teacher'),
+          studentName: String(data.studentName || 'Student'),
+          ageGroup: data.ageGroup || '7-9',
+          language: data.language || 'English',
+          lessonSummary: String(data.lessonSummary || ''),
+          items: Array.isArray(data.items) ? (data.items as HomeworkQuestionItem[]) : [],
+          ...(Array.isArray(data.studyConceptNotes)
+            ? { studyConceptNotes: data.studyConceptNotes as StudyConceptNote[] }
+            : {}),
+          ...(Array.isArray(data.studyVocabulary)
+            ? { studyVocabulary: data.studyVocabulary as StudyVocabularyItem[] }
+            : {}),
+          ...(data.studyFunFact ? { studyFunFact: String(data.studyFunFact) } : {}),
+          ...(data.studyActivity ? { studyActivity: String(data.studyActivity) } : {}),
+          ...(Array.isArray(data.studyPracticeItems)
+            ? { studyPracticeItems: data.studyPracticeItems as HomeworkQuestionItem[] }
+            : {}),
+          completedForNextDay: Boolean(data.completedForNextDay),
+          createdAt: data.createdAt?.toDate?.()?.toISOString?.() || new Date().toISOString(),
+          updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || new Date().toISOString(),
+        } as HomeworkPack;
+      })
+      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function saveHomeworkPackToFirestore(pack: HomeworkPack, uid: string): Promise<void> {
+  const hwId = sanitizeId(pack.id, `hw_${Date.now()}`);
+  const projId = sanitizeId(pack.projectId, `proj_${Date.now()}`);
+  const path = `homeworkPacks/${hwId}`;
+  try {
+    const ref = doc(db, 'homeworkPacks', hwId);
+    const existingSnap = await getDoc(ref);
+    const safeSubTopics = (pack.subTopics || [])
+      .map((s) => String(s || '').trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(0, 20);
+    const safeConceptNotes = sanitizeConceptNotes(pack.studyConceptNotes);
+    const safeVocab = sanitizeVocabulary(pack.studyVocabulary);
+    const safePractice = pack.studyPracticeItems
+      ? sanitizeHomeworkItems(pack.studyPracticeItems)
+      : undefined;
+
+    const basePayload = {
+      projectName: (pack.projectName || pack.mainTopic || 'NATTON Lesson').trim().slice(0, 140),
+      mainTopic: (pack.mainTopic || pack.projectName || 'Lesson').trim().slice(0, 300),
+      subTopics: safeSubTopics,
+      ...(pack.previousProjectId
+        ? { previousProjectId: sanitizeId(pack.previousProjectId, 'prev') }
+        : {}),
+      ...(pack.previousTopic ? { previousTopic: String(pack.previousTopic).slice(0, 300) } : {}),
+      teacherName: (pack.teacherName || 'Teacher').trim().slice(0, 100),
+      studentName: (pack.studentName || 'Student').trim().slice(0, 100),
+      ageGroup: pack.ageGroup,
+      language: pack.language,
+      lessonSummary: String(pack.lessonSummary || '').slice(0, 1500),
+      items: sanitizeHomeworkItems(pack.items),
+      ...(safeConceptNotes ? { studyConceptNotes: safeConceptNotes } : {}),
+      ...(safeVocab ? { studyVocabulary: safeVocab } : {}),
+      ...(pack.studyFunFact ? { studyFunFact: String(pack.studyFunFact).slice(0, 800) } : {}),
+      ...(pack.studyActivity ? { studyActivity: String(pack.studyActivity).slice(0, 800) } : {}),
+      ...(safePractice ? { studyPracticeItems: safePractice } : {}),
+      completedForNextDay: Boolean(pack.completedForNextDay),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, basePayload);
+      return;
+    }
+
+    await setDoc(ref, {
+      projectId: projId,
+      ...basePayload,
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateHomeworkStatusInFirestore(
+  homeworkId: string,
+  completedForNextDay: boolean
+): Promise<void> {
+  const hwId = sanitizeId(homeworkId, '');
+  if (!hwId) return;
+  const path = `homeworkPacks/${hwId}`;
+  try {
+    await updateDoc(doc(db, 'homeworkPacks', hwId), {
+      completedForNextDay: Boolean(completedForNextDay),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if doc hasn't synced yet
+  }
+}
+
+export async function deleteHomeworkPackFromFirestore(homeworkId: string): Promise<void> {
+  const hwId = sanitizeId(homeworkId, '');
+  if (!hwId) return;
+  const path = `homeworkPacks/${hwId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'homeworkPacks', hwId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

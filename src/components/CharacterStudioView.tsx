@@ -25,10 +25,10 @@ const ROLE_TYPES: CharacterRoleType[] = [
 ];
 
 const REFERENCE_IMAGE_OPTIONS = [
-  { label: 'Junior Bot Mascot (3D Robot)', url: DEFAULT_CHARACTERS[0].referenceImage },
-  { label: 'Aarav (3D Young Coder)', url: DEFAULT_CHARACTERS[1].referenceImage },
-  { label: 'Ananya (3D Young Scientist)', url: DEFAULT_CHARACTERS[2].referenceImage },
-  { label: 'Mentor Maya (3D Teacher)', url: DEFAULT_CHARACTERS[3].referenceImage },
+  { label: 'Chiku (Friendly Teal Robot)', url: '/assets/mascot/chiku_stand.png' },
+  { label: 'Chiku 2.0 (Sleek White-Trim Robot)', url: '/assets/mascot/chiku_2_stand.png' },
+  { label: 'Anaya (Curious Schoolgirl)', url: '/assets/mascot/anaya_stand.png' },
+  { label: 'Ajji (Warm Storyteller Grandmother)', url: '/assets/mascot/ajji_stand.png' },
 ];
 
 export const CharacterStudioView: React.FC<Props> = ({
@@ -281,12 +281,12 @@ export const CharacterStudioView: React.FC<Props> = ({
               }`}
             >
               <div className="flex items-start gap-4">
-                <div className="w-24 h-24 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-[#F5FAFD]">
+                <div className="w-24 h-24 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-gradient-to-b from-[#F5FAFD] to-sky-50 p-1.5">
                   <img
                     src={char.referenceImage}
                     alt={char.name}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
                 </div>
 
