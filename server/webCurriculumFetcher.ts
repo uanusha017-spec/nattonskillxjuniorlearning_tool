@@ -398,22 +398,93 @@ export async function fetchWebGroundedResearch(params: {
     }
   }
 
-  // Distinct Study Companion questions
+  // Distinct Study Companion / PPT questions (more Quizzes + Fill-in-the-Blanks + Short Q&As)
   const studyPracticeItems: HomeworkQuestionItem[] = [];
+  const seenStudy = new Set<string>(seenHw);
+  const addStudy = (item: HomeworkQuestionItem) => {
+    if (studyPracticeItems.length >= 14) return;
+    const k = normKey(item.question);
+    if (!k || seenStudy.has(k)) return;
+    seenStudy.add(k);
+    studyPracticeItems.push(item);
+  };
+
   subTopics.forEach((sub, idx) => {
-    const sent = subFactBuckets[idx]?.[1] || mainSentences[(idx + 4) % Math.max(1, mainSentences.length)] || `${sub} is a vital component of ${mainTopic}.`;
-    const blank = makeBlankFromSentence(sent, sub);
-    if (!inVideoKeys.has(normKey(blank.prompt))) {
-      studyPracticeItems.push({
-        id: `study_web_blank_${idx + 1}`,
-        type: 'fill_blank',
-        subTopic: sub,
-        question: `Study Practice: ${blank.prompt}`,
-        answer: blank.answer,
-        explanation: sent,
-      });
-    }
+    const bucket = subFactBuckets[idx] || [];
+    const s1 = bucket[0] || mainSentences[(idx * 2 + 1) % Math.max(1, mainSentences.length)] || `${sub} is a vital step inside ${mainTopic}.`;
+    const s2 = bucket[2] || mainSentences[(idx * 2 + 3) % Math.max(1, mainSentences.length)] || `Observing ${sub} helps students connect rules with everyday examples in ${mainTopic}.`;
+
+    const mcq = makeMcqFromSentence(s1, sub, vocabTerms, mainTopic);
+    addStudy({
+      id: `study_web_mcq_${idx + 1}`,
+      type: 'mcq',
+      subTopic: sub,
+      question: `PPT Quiz: ${mcq.question}`,
+      options: mcq.options,
+      answer: mcq.answer,
+      explanation: mcq.explanation,
+    });
+
+    const blank = makeBlankFromSentence(s2, sub);
+    addStudy({
+      id: `study_web_blank_${idx + 1}`,
+      type: 'fill_blank',
+      subTopic: sub,
+      question: `PPT Blank: ${blank.prompt}`,
+      answer: blank.answer,
+      explanation: s2,
+    });
   });
+
+  // Top up to at least 5 MCQs and 5 Fill-in-the-Blanks if fewer sub-topics were provided
+  let roundIdx = 0;
+  while (studyPracticeItems.filter((i) => i.type === 'mcq').length < 5 && roundIdx < 8) {
+    const sub = subTopics[roundIdx % subTopics.length];
+    const sent = allPoolSentences[(roundIdx + 7) % Math.max(1, allPoolSentences.length)] || `${sub} connects real examples inside ${mainTopic}.`;
+    const mcq = makeMcqFromSentence(sent, sub, vocabTerms, mainTopic);
+    addStudy({
+      id: `study_web_mcq_extra_${roundIdx + 1}`,
+      type: 'mcq',
+      subTopic: sub,
+      question: `Concept Check #${roundIdx + 1}: ${mcq.question}`,
+      options: mcq.options,
+      answer: mcq.answer,
+      explanation: mcq.explanation,
+    });
+    roundIdx += 1;
+  }
+
+  let blankRoundIdx = 0;
+  while (studyPracticeItems.filter((i) => i.type === 'fill_blank').length < 5 && blankRoundIdx < 8) {
+    const sub = subTopics[blankRoundIdx % subTopics.length];
+    const sent = allPoolSentences[(blankRoundIdx + 11) % Math.max(1, allPoolSentences.length)] || `${sub} shows how ${mainTopic} works clearly.`;
+    const blank = makeBlankFromSentence(sent, sub);
+    addStudy({
+      id: `study_web_blank_extra_${blankRoundIdx + 1}`,
+      type: 'fill_blank',
+      subTopic: sub,
+      question: `Concept Blank #${blankRoundIdx + 1}: ${blank.prompt}`,
+      answer: blank.answer,
+      explanation: sent,
+    });
+    blankRoundIdx += 1;
+  }
+
+  subTopics.slice(0, 3).forEach((sub, idx) => {
+    addStudy({
+      id: `study_web_qa_${idx + 1}`,
+      type: 'short_qa',
+      subTopic: sub,
+      question: `Give one everyday example demonstrating "${sub}" in "${mainTopic}".`,
+      answer: subTopicLessons[idx]?.realWorldExampleEn || `${sub} can be spotted directly in daily observations related to ${mainTopic}.`,
+      explanation: `Applies the core definition of ${sub} to real life.`,
+    });
+  });
+
+  const introExamples = [
+    subTopicLessons[0]?.realWorldExampleEn || `Around home, ${mainTopic} can be seen directly in action through ${subTopics[0] || mainTopic}.`,
+    subTopicLessons[1]?.realWorldExampleEn || subTopicLessons[0]?.secondExampleEn || `In school science and daily tools, ${subTopics[1] || mainTopic} shows how ${mainTopic} works cleanly step by step.`,
+  ];
 
   const funFactText =
     mainSentences.find((s) => /\d|percent|million|billion|only|first|largest|fastest/i.test(s)) ||
@@ -428,6 +499,7 @@ export async function fetchWebGroundedResearch(params: {
     subTopics,
     topicDefinitionEn,
     topicDefinitionKn,
+    introExamples,
     overviewExplanationEn,
     overviewExplanationKn,
     overviewStudentReactionEn,

@@ -18,6 +18,7 @@ import {
   Menu,
   Play,
   Plus,
+  Presentation,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +30,7 @@ import {
 import { AdminAndEnginesView } from './components/AdminAndEnginesView.tsx';
 import { CharacterStudioView } from './components/CharacterStudioView.tsx';
 import { CoursesAndTemplatesView } from './components/CoursesAndTemplatesView.tsx';
+import { PptAssignmentBuilderView } from './components/PptAssignmentBuilderView.tsx';
 import { TimelineEditorView } from './components/TimelineEditorView.tsx';
 import { VideoGallerySection } from './components/VideoGallerySection.tsx';
 import { VideoWatchModal } from './components/VideoWatchModal.tsx';
@@ -76,6 +78,7 @@ import {
   buildOutputFileName,
   ensureStudyDeckFields,
   generateChapterHomeworkPack,
+  generateContinuousVideoFromPpt,
   generateScenePlan,
   parseSubTopicsInput,
   type DocumentSourceSection,
@@ -127,6 +130,7 @@ import type {
 type NavTab =
   | 'dashboard'
   | 'create'
+  | 'ppt_builder'
   | 'characters'
   | 'timeline'
   | 'courses'
@@ -198,6 +202,8 @@ export default function App() {
   const [providers, setProviders] = useState<VideoProviderConfig[]>(DEFAULT_PROVIDERS);
   const [brandSettings, setBrandSettings] = useState<BrandSettings>(DEFAULT_BRAND_SETTINGS);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isGeneratingPpt, setIsGeneratingPpt] = useState(false);
+  const [activePptPackId, setActivePptPackId] = useState<string>('');
   const [isRegeneratingScene, setIsRegeneratingScene] = useState<number | null>(null);
   const [studioMessage, setStudioMessage] = useState<string>('');
   const hydratingProjectsRef = useRef<Set<string>>(new Set());
@@ -1744,6 +1750,206 @@ export default function App() {
     await runAutoCreate();
   };
 
+  const handleBuildPptPack = async (params: {
+    mainTopic: string;
+    subTopics: string[];
+    ageGroup: AgeGroup;
+    language: VideoLanguage;
+    referenceUrls: string[];
+  }): Promise<HomeworkPack | null> => {
+    setIsGeneratingPpt(true);
+    setStudioMessage(
+      `Researching "${params.mainTopic}" and generating AI PPT slides (definitions, multiple examples, quizzes & blanks) + separate Assignment Bank...`
+    );
+    try {
+      const matched = selectTeacherStudentMascotPair(
+        params.mainTopic,
+        params.subTopics,
+        params.ageGroup
+      );
+      const teacher = characters.find((c) => c.id === matched.primaryId) || characters[0];
+      const student = characters.find((c) => c.id === matched.secondaryId) || characters[1];
+
+      let researchedData: GroundedResearchPayload | undefined;
+      const bodyPayload = {
+        topic: params.mainTopic,
+        subTopics: params.subTopics,
+        ageGroup: params.ageGroup,
+        language: params.language,
+        durationSec: 180,
+        aspectRatio: '16:9' as AspectRatio,
+        character: teacher,
+        secondaryCharacter: student,
+        twoWayDialogueEnabled: true,
+        referenceUrls: params.referenceUrls,
+      };
+
+      const researchRes = await fetch('/api/curriculum/research-and-script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      }).catch(() => null);
+
+      if (researchRes?.ok && researchRes.headers.get('content-type')?.includes('application/json')) {
+        const payload = (await researchRes.json()) as { researched?: GroundedResearchPayload };
+        researchedData = payload.researched;
+      } else {
+        const webRes = await fetch('/api/curriculum/web-lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        }).catch(() => null);
+        if (webRes?.ok && webRes.headers.get('content-type')?.includes('application/json')) {
+          const payload = (await webRes.json()) as { researched?: GroundedResearchPayload };
+          researchedData = payload.researched;
+        }
+      }
+
+      const packIdSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const pack = generateChapterHomeworkPack({
+        projectId: `ppt_${packIdSuffix}`,
+        projectName: params.mainTopic,
+        mainTopic: params.mainTopic,
+        subTopics: params.subTopics,
+        teacherName: teacher.name.split('(')[0].trim(),
+        studentName: student?.name.split('(')[0].trim() || 'Anaya',
+        ageGroup: params.ageGroup,
+        language: params.language,
+        researchedData,
+      });
+
+      setHomeworkPacks((prev) => [pack, ...prev.filter((h) => h.id !== pack.id)]);
+      setActivePptPackId(pack.id);
+      saveHomeworkPackLocal(pack);
+      syncHomeworkToServer(pack);
+      if (user) {
+        void saveHomeworkPackToFirestore(pack, user.uid).catch(() => {});
+      }
+
+      setStudioMessage(
+        `AI PPT & Assignment Pack ready for "${pack.mainTopic}" — download PPTX, Questions-Only, or Questions+Answers, or click Generate Continuous Video!`
+      );
+      return pack;
+    } catch (err) {
+      setStudioMessage(
+        err instanceof Error ? err.message : 'Unable to build PPT and Assignment pack right now.'
+      );
+      return null;
+    } finally {
+      setIsGeneratingPpt(false);
+    }
+  };
+
+  const handleGenerateContinuousVideoFromPpt = async (params: {
+    pack: HomeworkPack;
+    durationSec: number;
+    aspectRatio: AspectRatio;
+    teacherId: string;
+    studentId: string;
+    autoMatchMascots: boolean;
+    startRender: boolean;
+  }) => {
+    unlockStudioAudioContext();
+    setIsGenerating(true);
+    setStudioMessage(
+      `Converting exact PPT "${params.pack.mainTopic}" into a continuous classroom video with extra examples, quizzes & fill-in-the-blanks...`
+    );
+    try {
+      const matched = selectTeacherStudentMascotPair(
+        params.pack.mainTopic,
+        params.pack.subTopics,
+        params.pack.ageGroup
+      );
+      const char =
+        characters.find((c) => c.id === (params.autoMatchMascots ? matched.primaryId : params.teacherId)) ||
+        characters[0];
+      const secChar =
+        characters.find(
+          (c) =>
+            c.id === (params.autoMatchMascots ? matched.secondaryId : params.studentId) &&
+            c.id !== char.id
+        ) ||
+        characters.find((c) => c.id !== char.id) ||
+        characters[1];
+
+      const continuousScenes = generateContinuousVideoFromPpt({
+        pack: params.pack,
+        durationSec: params.durationSec,
+        aspectRatio: params.aspectRatio,
+        character: char,
+        secondaryCharacter: secChar,
+        twoWayDialogueEnabled: true,
+        templateId: matched.primaryId === 'char-chiku-mascot' ? 'tpl-what-is-ai' : 'tpl-coding-basics',
+      });
+
+      const now = new Date().toISOString();
+      const projId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const totalDuration = continuousScenes.reduce((sum, s) => sum + s.durationSec, 0);
+
+      const newProject: VideoProject = {
+        id: projId,
+        name: `${params.pack.mainTopic} — Continuous Lesson`,
+        topic: params.pack.mainTopic,
+        subTopics: params.pack.subTopics,
+        lessonSummary: params.pack.lessonSummary,
+        homeworkId: params.pack.id,
+        ...(params.pack.researchSources?.length ? { researchSources: params.pack.researchSources } : {}),
+        ageGroup: params.pack.ageGroup,
+        language: params.pack.language,
+        durationSec: totalDuration,
+        aspectRatio: params.aspectRatio,
+        resolution: '720p',
+        fps: 24,
+        characterId: char.id,
+        secondaryCharacterId: secChar?.id,
+        twoWayDialogueEnabled: true,
+        voiceStyle: char.voiceStyle,
+        templateId: matched.primaryId === 'char-chiku-mascot' ? 'tpl-what-is-ai' : 'tpl-coding-basics',
+        status: params.startRender ? 'Queued' : 'Preparing',
+        watermarkEnabled: brandSettings.defaultWatermark,
+        watermarkPosition: brandSettings.defaultWatermarkPosition,
+        introEnabled: true,
+        outroEnabled: true,
+        musicTrackId: MUSIC_LIBRARY[0].id,
+        selectedThumbnailIndex: 0,
+        outputFileName: buildOutputFileName(`${params.pack.mainTopic}_Continuous`),
+        scenes: continuousScenes,
+        ownerId: user?.uid || 'local',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      unmarkProjectDeleted(newProject.id);
+      setProjects((prev) => [newProject, ...prev]);
+      setActiveProjectId(newProject.id);
+      setActiveSceneIndex(0);
+      await savePermanentProject(newProject);
+      syncProjectToServer(newProject);
+      if (user) {
+        await saveProjectToFirestore(newProject, user.uid).catch(() => {});
+      }
+
+      if (params.startRender) {
+        const startedJob = await enqueueProjectRender(newProject, char, secChar);
+        if (startedJob) {
+          newProject.renderJobId = startedJob.jobId;
+          await savePermanentProject(newProject);
+        }
+      }
+
+      setActiveTab('timeline');
+      setStudioMessage(
+        `Continuous video created from PPT "${params.pack.mainTopic}" with ${continuousScenes.length} flowing scenes (topic intro examples, multiple sub-topic examples, plus quizzes & fill-in-the-blanks)!`
+      );
+    } catch (err) {
+      setStudioMessage(
+        err instanceof Error ? err.message : 'Unable to convert PPT into continuous video.'
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const handleToggleHomeworkCompleted = (homeworkId: string) => {
     let nextStatus = false;
     setHomeworkPacks((prev) =>
@@ -2058,6 +2264,7 @@ export default function App() {
   const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'create', label: 'Create Video', icon: Plus },
+    { id: 'ppt_builder', label: 'AI PPT & Assignment', icon: Presentation },
     { id: 'characters', label: 'Character Studio', icon: Users },
     { id: 'timeline', label: 'Timeline Editor', icon: Layers },
     { id: 'courses', label: 'Courses & Series', icon: BookOpen },
@@ -2981,6 +3188,19 @@ export default function App() {
                 </div>
               </div>
             </div>
+          )}
+
+          {activeTab === 'ppt_builder' && (
+            <PptAssignmentBuilderView
+              homeworkPacks={homeworkPacks}
+              activePackId={activePptPackId}
+              onSelectPackId={setActivePptPackId}
+              characters={characters}
+              isGeneratingPpt={isGeneratingPpt}
+              isGeneratingVideo={isGenerating}
+              onBuildPptPack={handleBuildPptPack}
+              onGenerateContinuousVideo={handleGenerateContinuousVideoFromPpt}
+            />
           )}
 
           {activeTab === 'characters' && (

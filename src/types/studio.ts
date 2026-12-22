@@ -175,8 +175,10 @@ export interface HomeworkQuestionItem {
 export interface StudyConceptNote {
   subTopic: string;
   keyPoint: string;
+  definition?: string;
   teacherExplanation: string;
   realWorldExample: string;
+  secondExample?: string;
 }
 
 export interface StudyVocabularyItem {
@@ -220,6 +222,7 @@ export interface GroundedResearchPayload {
   subTopics: string[];
   topicDefinitionEn?: string;
   topicDefinitionKn?: string;
+  introExamples?: string[];
   overviewExplanationEn: string;
   overviewExplanationKn: string;
   overviewStudentReactionEn: string;
@@ -253,6 +256,10 @@ export interface HomeworkPack {
   ageGroup: AgeGroup;
   language: VideoLanguage;
   lessonSummary: string;
+  topicDefinition?: string;
+  topicIntroExamples?: string[];
+  studyApplications?: string;
+  studyMemoryTip?: string;
   items: HomeworkQuestionItem[];
   studyConceptNotes?: StudyConceptNote[];
   studyVocabulary?: StudyVocabularyItem[];

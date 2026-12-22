@@ -96,13 +96,18 @@ export async function buildHomeworkDocxBlob(
   const bodyParts: string[] = [];
 
   bodyParts.push(
-    wParagraph(`NATTON SkillX Junior — Home Assignment & Answer Key (${pack.items.length} Questions)`, {
-      bold: true,
-      sizeHalfPt: 34,
-      colorHex: '071B4D',
-      spaceAfter: 80,
-      fillHex: 'F0F9FF',
-    })
+    wParagraph(
+      includeAnswers
+        ? `NATTON SkillX Junior — Assignment Questions & Answer Key (${pack.items.length} Questions)`
+        : `NATTON SkillX Junior — Student Assignment Worksheet (Questions Only · ${pack.items.length} Questions)`,
+      {
+        bold: true,
+        sizeHalfPt: 34,
+        colorHex: '071B4D',
+        spaceAfter: 80,
+        fillHex: 'F0F9FF',
+      }
+    )
   );
   bodyParts.push(
     wParagraph(`Main Chapter Topic: ${pack.mainTopic}`, {
@@ -196,7 +201,7 @@ export async function buildHomeworkDocxBlob(
       }
       if (item.type === 'short_qa') {
         bodyParts.push(
-          wParagraph('    Your Answer: ________________________________________________________', {
+          wParagraph('    Student Response: ____________________________________________________', {
             sizeHalfPt: 20,
             colorHex: '64748B',
             spaceBefore: 40,
@@ -290,7 +295,7 @@ export async function downloadHomeworkDocx(
   includeAnswers = true
 ): Promise<void> {
   const blob = await buildHomeworkDocxBlob(pack, includeAnswers);
-  const suffix = includeAnswers ? 'Homework_With_Answers' : 'Homework_Worksheet';
+  const suffix = includeAnswers ? 'Assignment_Questions_And_Answers' : 'Assignment_Questions_Only';
   triggerBlobDownload(blob, `${safeSlug(pack.mainTopic)}_${suffix}.docx`);
 }
 
@@ -379,7 +384,11 @@ export function buildHomeworkPdfBlob(
   // Top Header Box
   cmds.push(`0.027 0.106 0.302 rg ${marginX} ${(y - 44).toFixed(1)} ${contentWidth} 48 re f`);
   cmds.push(
-    `BT /F2 14 Tf 1 1 1 rg ${marginX + 12} ${(y - 14).toFixed(1)} Td (${escapePdfText(`NATTON SkillX Junior — Home Assignment & Answer Key (${pack.items.length} Qs)`)}) Tj ET`
+    `BT /F2 13.5 Tf 1 1 1 rg ${marginX + 12} ${(y - 14).toFixed(1)} Td (${escapePdfText(
+      includeAnswers
+        ? `NATTON SkillX Junior — Assignment Questions & Answer Key (${pack.items.length} Qs)`
+        : `NATTON SkillX Junior — Assignment Worksheet (Questions Only · ${pack.items.length} Qs)`
+    )}) Tj ET`
   );
   cmds.push(
     `BT /F1 9.5 Tf 0.37 0.92 0.83 rg ${marginX + 12} ${(y - 31).toFixed(1)} Td (${escapePdfText(`Chapter: ${pack.mainTopic}  |  Teacher: ${pack.teacherName}  |  Student: ${pack.studentName}`)}) Tj ET`
@@ -427,7 +436,7 @@ export function buildHomeworkPdfBlob(
         });
       }
       if (item.type === 'short_qa') {
-        drawTextLine('Answer Space: ___________________________________________________________', {
+        drawTextLine('Student Response: _______________________________________________________', {
           size: 9.5,
           indent: 14,
           color: [0.45, 0.5, 0.58],
@@ -504,7 +513,7 @@ export function buildHomeworkPdfBlob(
 
 export function downloadHomeworkPdf(pack: HomeworkPack, includeAnswers = true): void {
   const blob = buildHomeworkPdfBlob(pack, includeAnswers);
-  const suffix = includeAnswers ? 'Homework_With_Answers' : 'Homework_Worksheet';
+  const suffix = includeAnswers ? 'Assignment_Questions_And_Answers' : 'Assignment_Questions_Only';
   triggerBlobDownload(blob, `${safeSlug(pack.mainTopic)}_${suffix}.pdf`);
 }
 
@@ -620,28 +629,48 @@ export function buildStudyDeckPdfBlob(
   }
   y -= 4;
 
-  // Chapter Summary
-  drawBanner('1. Complete Chapter Summary', [0.88, 0.95, 1], [0.03, 0.11, 0.3]);
+  // Topic Definition & Summary
+  drawBanner('1. Topic Definition, Intro Examples & Summary', [0.88, 0.95, 1], [0.03, 0.11, 0.3]);
+  if (pack.topicDefinition) {
+    for (const ln of wrapPdfLines(`Definition: ${pack.topicDefinition}`, 88)) {
+      drawTextLine(ln, { bold: true, size: 10, color: [0.03, 0.11, 0.3] });
+    }
+  }
+  (pack.topicIntroExamples || []).forEach((ex, i) => {
+    for (const ln of wrapPdfLines(`Intro Example ${i + 1}: ${ex}`, 86)) {
+      drawTextLine(ln, { size: 9.8, color: [0.06, 0.46, 0.43] });
+    }
+  });
   for (const ln of wrapPdfLines(pack.lessonSummary, 88)) {
     drawTextLine(ln, { size: 10 });
   }
   y -= 6;
 
-  // Core Concept Study Notes & Everyday Examples
+  // Core Concept Study Notes & Multiple Examples
   if (pack.studyConceptNotes && pack.studyConceptNotes.length > 0) {
-    drawBanner('2. Core Concept Study Notes & Real-World Examples', [0.027, 0.106, 0.302], [1, 1, 1]);
+    drawBanner('2. Sub-Topic Definitions, Concepts & Multiple Examples', [0.027, 0.106, 0.302], [1, 1, 1]);
     pack.studyConceptNotes.forEach((note, idx) => {
-      ensureSpace(58);
+      ensureSpace(74);
       drawTextLine(`${idx + 1}. ${note.subTopic}  [${note.keyPoint}]`, {
         bold: true,
         size: 10.8,
         color: [0.03, 0.11, 0.3],
       });
+      if (note.definition) {
+        for (const ln of wrapPdfLines(`Definition: ${note.definition}`, 84)) {
+          drawTextLine(ln, { bold: true, size: 9.8, indent: 12, color: [0.05, 0.25, 0.48] });
+        }
+      }
       for (const ln of wrapPdfLines(`Concept Explanation: ${note.teacherExplanation}`, 84)) {
         drawTextLine(ln, { size: 9.8, indent: 12 });
       }
-      for (const ln of wrapPdfLines(`Real-World Example: ${note.realWorldExample}`, 84)) {
+      for (const ln of wrapPdfLines(`Example 1: ${note.realWorldExample}`, 84)) {
         drawTextLine(ln, { size: 9.6, indent: 12, color: [0.06, 0.46, 0.43] });
+      }
+      if (note.secondExample) {
+        for (const ln of wrapPdfLines(`Example 2: ${note.secondExample}`, 84)) {
+          drawTextLine(ln, { size: 9.6, indent: 12, color: [0.76, 0.25, 0.05] });
+        }
       }
       y -= 4;
     });
@@ -1083,7 +1112,12 @@ export async function buildStudyDeckPptxBlob(
       : [],
   });
 
-  // Slide 2: Presentation Agenda & Learning Outcomes
+  // Slide 2: Topic Definition, Early Child-Friendly Examples & Sub-Topics Overview
+  const cleanTopicDef = stripMascotNamesForPpt(pack.topicDefinition || '', pack) || cleanSummary;
+  const cleanIntroExamples = (pack.topicIntroExamples || [])
+    .map((ex) => stripMascotNamesForPpt(ex, pack))
+    .filter(Boolean);
+
   slides.push({
     bgHex: 'F5FAFD',
     shapes: [
@@ -1097,8 +1131,8 @@ export async function buildStudyDeckPptxBlob(
         valign: 'ctr',
         paragraphs: [
           {
-            text: `Chapter Overview & Learning Objectives — ${cleanTitle}`,
-            sizePt: 21,
+            text: `Topic Introduction: Definition & Everyday Examples — ${cleanTitle}`,
+            sizePt: 20,
             bold: true,
             colorHex: 'FFFFFF',
             spaceAfterPt: 0,
@@ -1108,53 +1142,75 @@ export async function buildStudyDeckPptxBlob(
       {
         id: 3,
         x: 600000,
-        y: 1520000,
-        cx: 5300000,
-        cy: 4620000,
+        y: 1480000,
+        cx: 5250000,
+        cy: 4660000,
         fillHex: 'FFFFFF',
         lineHex: '25B9E6',
         paragraphs: [
           {
-            text: 'Topics in This Presentation',
-            sizePt: 17,
+            text: 'Topic Definition',
+            sizePt: 16.5,
             bold: true,
             colorHex: '071B4D',
-            spaceAfterPt: 12,
+            spaceAfterPt: 8,
+          },
+          {
+            text: cleanTopicDef,
+            sizePt: 13.5,
+            colorHex: '1E293B',
+            spaceAfterPt: 14,
+          },
+          {
+            text: 'Sub-Topics Covered',
+            sizePt: 15.5,
+            bold: true,
+            colorHex: '071B4D',
+            spaceAfterPt: 8,
           },
           ...cleanSubTopics.map((sub, i) => ({
             text: `${i + 1}. ${sub}`,
-            sizePt: 14.5,
+            sizePt: 13.5,
             bold: true,
             colorHex: '0E7490',
-            spaceAfterPt: 10,
+            spaceAfterPt: 7,
           })),
         ],
       },
       {
         id: 4,
-        x: 6292000,
-        y: 1520000,
-        cx: 5300000,
-        cy: 4620000,
-        fillHex: 'FFFFFF',
-        lineHex: 'F47B32',
+        x: 6150000,
+        y: 1480000,
+        cx: 5442000,
+        cy: 4660000,
+        fillHex: 'ECFDF5',
+        lineHex: '10B981',
         paragraphs: [
           {
-            text: 'Core Learning Outcome',
-            sizePt: 17,
+            text: 'Intro Examples for Young Learners',
+            sizePt: 16.5,
             bold: true,
-            colorHex: '071B4D',
-            spaceAfterPt: 12,
+            colorHex: '065F46',
+            spaceAfterPt: 10,
           },
+          ...(cleanIntroExamples.length > 0
+            ? cleanIntroExamples.map((ex, i) => ({
+                text: `Example ${i + 1}: ${ex}`,
+                sizePt: 13.5,
+                colorHex: '1E293B',
+                spaceAfterPt: 12,
+              }))
+            : [
+                {
+                  text: cleanSummary,
+                  sizePt: 13.5,
+                  colorHex: '1E293B',
+                  spaceAfterPt: 12,
+                },
+              ]),
           {
-            text: cleanSummary,
-            sizePt: 14,
-            colorHex: '1E293B',
-            spaceAfterPt: 14,
-          },
-          {
-            text: 'Includes structured concepts, key vocabulary, real-world examples, and practice questions.',
-            sizePt: 13,
+            text: stripMascotNamesForPpt(pack.studyMemoryTip || '', pack) || 'Step-by-step definitions, multiple examples, quizzes & fill-in-the-blanks follow.',
+            sizePt: 12.5,
             bold: true,
             colorHex: 'C2410C',
             spaceAfterPt: 0,
@@ -1253,13 +1309,22 @@ export async function buildStudyDeckPptxBlob(
     });
   }
 
-  // Concept Slides: Pure Title + Structured Content Information (No Mascot Names)
+  // Concept Slides: Definition + Core Concept Information + Multiple Examples (No Mascot Names)
   (pack.studyConceptNotes || []).forEach((note, idx) => {
     const cleanSub = stripMascotNamesForPpt(note.subTopic, pack) || note.subTopic;
     const cleanKey = stripMascotNamesForPpt(note.keyPoint, pack) || note.keyPoint;
+    const cleanDef = stripMascotNamesForPpt(
+      note.definition || `Definition: ${cleanSub} is an essential building block inside ${cleanTitle}.`,
+      pack
+    );
     const cleanExp = stripMascotNamesForPpt(note.teacherExplanation, pack);
-    const cleanEx = stripMascotNamesForPpt(note.realWorldExample, pack);
-    const bullets = splitIntoContentBullets(cleanExp, 4);
+    const cleanEx1 = stripMascotNamesForPpt(note.realWorldExample, pack);
+    const cleanEx2 = stripMascotNamesForPpt(
+      note.secondExample ||
+        `Everyday school or kitchen observation showing ${cleanSub} clearly in daily life.`,
+      pack
+    );
+    const bullets = splitIntoContentBullets(cleanExp, 3);
 
     slides.push({
       bgHex: 'F5FAFD',
@@ -1267,22 +1332,22 @@ export async function buildStudyDeckPptxBlob(
         {
           id: 2,
           x: 600000,
-          y: 420000,
+          y: 380000,
           cx: 10992000,
-          cy: 860000,
+          cy: 800000,
           fillHex: '071B4D',
           valign: 'ctr',
           paragraphs: [
             {
               text: `${idx + 1}. ${cleanSub}`,
-              sizePt: 21,
+              sizePt: 20,
               bold: true,
               colorHex: 'FFFFFF',
               spaceAfterPt: 2,
             },
             {
-              text: `Key Takeaway: ${cleanKey}`,
-              sizePt: 12.5,
+              text: `Core Key: ${cleanKey}  ·  ${cleanTitle}`,
+              sizePt: 12,
               bold: true,
               colorHex: 'FDE047',
               spaceAfterPt: 0,
@@ -1292,51 +1357,99 @@ export async function buildStudyDeckPptxBlob(
         {
           id: 3,
           x: 600000,
-          y: 1520000,
+          y: 1300000,
           cx: 10992000,
-          cy: 2550000,
-          fillHex: 'FFFFFF',
-          lineHex: '25B9E6',
+          cy: 1120000,
+          fillHex: 'E0F2FE',
+          lineHex: '0284C7',
           paragraphs: [
             {
-              text: 'Core Concept Information',
-              sizePt: 16,
+              text: 'Definition',
+              sizePt: 13.5,
               bold: true,
               colorHex: '071B4D',
-              spaceAfterPt: 10,
+              spaceAfterPt: 4,
             },
-            ...bullets.map((b) => ({
-              text: `• ${b}`,
-              sizePt: 14.5,
-              colorHex: '1E293B',
-              spaceAfterPt: 8,
-            })),
+            {
+              text: cleanDef,
+              sizePt: 13,
+              bold: true,
+              colorHex: '0F172A',
+              spaceAfterPt: 0,
+            },
           ],
         },
         {
           id: 4,
           x: 600000,
-          y: 4260000,
+          y: 2540000,
           cx: 10992000,
-          cy: 1880000,
+          cy: 1620000,
+          fillHex: 'FFFFFF',
+          lineHex: '25B9E6',
+          paragraphs: [
+            {
+              text: 'How It Works (Concept Breakdown)',
+              sizePt: 14,
+              bold: true,
+              colorHex: '071B4D',
+              spaceAfterPt: 6,
+            },
+            ...bullets.map((b) => ({
+              text: `• ${b}`,
+              sizePt: 13,
+              colorHex: '1E293B',
+              spaceAfterPt: 5,
+            })),
+          ],
+        },
+        {
+          id: 5,
+          x: 600000,
+          y: 4280000,
+          cx: 5360000,
+          cy: 1920000,
           fillHex: 'ECFDF5',
           lineHex: '10B981',
           paragraphs: [
             {
-              text: 'Real-World Application Example',
-              sizePt: 15.5,
+              text: 'Example 1 (Everyday Action)',
+              sizePt: 14,
               bold: true,
               colorHex: '065F46',
-              spaceAfterPt: 8,
+              spaceAfterPt: 6,
             },
             {
-              text: cleanEx,
-              sizePt: 14.5,
+              text: cleanEx1,
+              sizePt: 12.5,
               colorHex: '1E293B',
             },
           ],
         },
-        buildFooterShape(5, slides.length + 1),
+        {
+          id: 6,
+          x: 6232000,
+          y: 4280000,
+          cx: 5360000,
+          cy: 1920000,
+          fillHex: 'FFF7ED',
+          lineHex: 'F47B32',
+          paragraphs: [
+            {
+              text: 'Example 2 (Further Illustration)',
+              sizePt: 14,
+              bold: true,
+              colorHex: 'C2410C',
+              spaceAfterPt: 6,
+            },
+            {
+              text: cleanEx2,
+              sizePt: 12.5,
+              colorHex: '1E293B',
+            },
+          ],
+        },
+        buildFooterShape(7, slides.length + 1),
       ],
     });
   });
@@ -1436,8 +1549,11 @@ export async function buildStudyDeckPptxBlob(
   const blanks = practiceItems.filter((i) => i.type === 'fill_blank');
   const qas = practiceItems.filter((i) => i.type === 'short_qa');
 
-  // Fresh Practice Quiz Slide
-  if (mcqs.length > 0) {
+  // Paginated Practice Quiz Slides (up to 9 MCQs, 3 per slide)
+  for (let start = 0; start < Math.min(mcqs.length, 9); start += 3) {
+    const chunk = mcqs.slice(start, start + 3);
+    const pageIdx = Math.floor(start / 3) + 1;
+    const totalQuizPages = Math.ceil(Math.min(mcqs.length, 9) / 3);
     slides.push({
       bgHex: 'F5FAFD',
       shapes: [
@@ -1451,8 +1567,8 @@ export async function buildStudyDeckPptxBlob(
           valign: 'ctr',
           paragraphs: [
             {
-              text: `Knowledge Check Quiz — ${cleanTitle}`,
-              sizePt: 21,
+              text: `Knowledge Check Quiz${totalQuizPages > 1 ? ` (Part ${pageIdx})` : ''} — ${cleanTitle}`,
+              sizePt: 20.5,
               bold: true,
               colorHex: 'FFFFFF',
               spaceAfterPt: 0,
@@ -1462,15 +1578,15 @@ export async function buildStudyDeckPptxBlob(
         {
           id: 3,
           x: 600000,
-          y: 1520000,
+          y: 1500000,
           cx: 10992000,
-          cy: 4620000,
+          cy: 4650000,
           fillHex: 'FFFFFF',
           lineHex: '25B9E6',
-          paragraphs: mcqs.slice(0, 3).flatMap((q, i) => [
+          paragraphs: chunk.flatMap((q, i) => [
             {
-              text: `Q${i + 1}. [${stripMascotNamesForPpt(q.subTopic, pack)}] ${stripMascotNamesForPpt(q.question, pack)}`,
-              sizePt: 14.5,
+              text: `Q${start + i + 1}. [${stripMascotNamesForPpt(q.subTopic, pack)}] ${stripMascotNamesForPpt(q.question, pack)}`,
+              sizePt: 14,
               bold: true,
               colorHex: '071B4D',
               spaceAfterPt: 4,
@@ -1482,9 +1598,9 @@ export async function buildStudyDeckPptxBlob(
                     `(${String.fromCharCode(65 + oi)}) ${stripMascotNamesForPpt(opt, pack)}`
                 )
                 .join('   |   '),
-              sizePt: 12.5,
+              sizePt: 12.2,
               colorHex: '334155',
-              spaceAfterPt: 10,
+              spaceAfterPt: 11,
             },
           ]),
         },
@@ -1493,82 +1609,11 @@ export async function buildStudyDeckPptxBlob(
     });
   }
 
-  // Fresh Fill-in-the-Blanks & Short Q&A Slide
-  slides.push({
-    bgHex: 'F5FAFD',
-    shapes: [
-      {
-        id: 2,
-        x: 600000,
-        y: 420000,
-        cx: 10992000,
-        cy: 860000,
-        fillHex: '071B4D',
-        valign: 'ctr',
-        paragraphs: [
-          {
-            text: 'Fill in the Blanks & Conceptual Review Questions',
-            sizePt: 21,
-            bold: true,
-            colorHex: 'FFFFFF',
-            spaceAfterPt: 0,
-          },
-        ],
-      },
-      {
-        id: 3,
-        x: 600000,
-        y: 1520000,
-        cx: 5350000,
-        cy: 4620000,
-        fillHex: 'FFFFFF',
-        lineHex: 'F47B32',
-        paragraphs: [
-          {
-            text: 'Fill in the Blanks',
-            sizePt: 16,
-            bold: true,
-            colorHex: 'C2410C',
-            spaceAfterPt: 10,
-          },
-          ...blanks.slice(0, 4).map((b, i) => ({
-            text: `${i + 1}. ${stripMascotNamesForPpt(b.question, pack)}`,
-            sizePt: 13,
-            colorHex: '1E293B',
-            spaceAfterPt: 10,
-          })),
-        ],
-      },
-      {
-        id: 4,
-        x: 6242000,
-        y: 1520000,
-        cx: 5350000,
-        cy: 4620000,
-        fillHex: 'FFFFFF',
-        lineHex: '25B9E6',
-        paragraphs: [
-          {
-            text: 'Short Concept Questions',
-            sizePt: 16,
-            bold: true,
-            colorHex: '071B4D',
-            spaceAfterPt: 10,
-          },
-          ...qas.slice(0, 3).map((q, i) => ({
-            text: `${i + 1}. ${stripMascotNamesForPpt(q.question, pack)}`,
-            sizePt: 13,
-            colorHex: '1E293B',
-            spaceAfterPt: 10,
-          })),
-        ],
-      },
-      buildFooterShape(5, slides.length + 1),
-    ],
-  });
-
-  // Answer Key Slide (when includeAnswers is enabled)
-  if (includeAnswers) {
+  // Paginated Fill-in-the-Blanks & Short Review Questions Slides (up to 10 blanks across 2 slides)
+  for (let start = 0; start < Math.max(1, Math.min(blanks.length, 10)); start += 5) {
+    const blankChunk = blanks.slice(start, start + 5);
+    const pageIdx = Math.floor(start / 5) + 1;
+    const qaSlice = pageIdx === 1 ? qas.slice(0, 3) : qas.slice(3, 6);
     slides.push({
       bgHex: 'F5FAFD',
       shapes: [
@@ -1578,12 +1623,12 @@ export async function buildStudyDeckPptxBlob(
           y: 420000,
           cx: 10992000,
           cy: 860000,
-          fillHex: '065F46',
+          fillHex: '071B4D',
           valign: 'ctr',
           paragraphs: [
             {
-              text: `Answer Key & Explanations — ${cleanTitle}`,
-              sizePt: 21,
+              text: `Fill in the Blanks${blanks.length > 5 ? ` (Part ${pageIdx})` : ''} & Concept Review`,
+              sizePt: 20.5,
               bold: true,
               colorHex: 'FFFFFF',
               spaceAfterPt: 0,
@@ -1593,26 +1638,116 @@ export async function buildStudyDeckPptxBlob(
         {
           id: 3,
           x: 600000,
-          y: 1520000,
-          cx: 10992000,
-          cy: 4620000,
+          y: 1500000,
+          cx: 5600000,
+          cy: 4650000,
           fillHex: 'FFFFFF',
-          lineHex: '10B981',
-          paragraphs: practiceItems.slice(0, 8).map((item, idx) => ({
-            text: `${idx + 1}. [${
-              item.type === 'mcq' ? 'Quiz' : item.type === 'fill_blank' ? 'Blank' : 'Q&A'
-            }] ${stripMascotNamesForPpt(item.answer, pack)} — ${stripMascotNamesForPpt(
-              item.explanation,
-              pack
-            )}`,
-            sizePt: 12,
-            colorHex: '064E3B',
-            spaceAfterPt: 6,
-          })),
+          lineHex: 'F47B32',
+          paragraphs: [
+            {
+              text: 'Fill in the Blanks',
+              sizePt: 15.5,
+              bold: true,
+              colorHex: 'C2410C',
+              spaceAfterPt: 8,
+            },
+            ...blankChunk.map((b, i) => ({
+              text: `${start + i + 1}. ${stripMascotNamesForPpt(b.question, pack)}`,
+              sizePt: 12.2,
+              colorHex: '1E293B',
+              spaceAfterPt: 9,
+            })),
+          ],
         },
-        buildFooterShape(4, slides.length + 1),
+        {
+          id: 4,
+          x: 6420000,
+          y: 1500000,
+          cx: 5172000,
+          cy: 4650000,
+          fillHex: 'FFFFFF',
+          lineHex: '25B9E6',
+          paragraphs: [
+            {
+              text: qaSlice.length > 0 ? 'Short Concept Questions' : 'Real-World Takeaways',
+              sizePt: 15.5,
+              bold: true,
+              colorHex: '071B4D',
+              spaceAfterPt: 8,
+            },
+            ...(qaSlice.length > 0
+              ? qaSlice.map((q, i) => ({
+                  text: `${i + 1}. ${stripMascotNamesForPpt(q.question, pack)}`,
+                  sizePt: 12.5,
+                  colorHex: '1E293B',
+                  spaceAfterPt: 10,
+                }))
+              : [
+                  {
+                    text: stripMascotNamesForPpt(pack.studyApplications || cleanSummary, pack),
+                    sizePt: 13,
+                    colorHex: '1E293B',
+                    spaceAfterPt: 10,
+                  },
+                ]),
+          ],
+        },
+        buildFooterShape(5, slides.length + 1),
       ],
     });
+  }
+
+  // Paginated Answer Key Slides (when includeAnswers is enabled)
+  if (includeAnswers) {
+    const keyItems = [...mcqs.slice(0, 9), ...blanks.slice(0, 10), ...qas.slice(0, 4)];
+    for (let start = 0; start < keyItems.length; start += 8) {
+      const chunk = keyItems.slice(start, start + 8);
+      const pageIdx = Math.floor(start / 8) + 1;
+      slides.push({
+        bgHex: 'F5FAFD',
+        shapes: [
+          {
+            id: 2,
+            x: 600000,
+            y: 420000,
+            cx: 10992000,
+            cy: 860000,
+            fillHex: '065F46',
+            valign: 'ctr',
+            paragraphs: [
+              {
+                text: `Answer Key & Explanations${keyItems.length > 8 ? ` (Part ${pageIdx})` : ''} — ${cleanTitle}`,
+                sizePt: 20.5,
+                bold: true,
+                colorHex: 'FFFFFF',
+                spaceAfterPt: 0,
+              },
+            ],
+          },
+          {
+            id: 3,
+            x: 600000,
+            y: 1500000,
+            cx: 10992000,
+            cy: 4650000,
+            fillHex: 'FFFFFF',
+            lineHex: '10B981',
+            paragraphs: chunk.map((item, idx) => ({
+              text: `${start + idx + 1}. [${
+                item.type === 'mcq' ? 'Quiz' : item.type === 'fill_blank' ? 'Blank' : 'Q&A'
+              }] ${stripMascotNamesForPpt(item.answer, pack)} — ${stripMascotNamesForPpt(
+                item.explanation,
+                pack
+              )}`,
+              sizePt: 11.5,
+              colorHex: '064E3B',
+              spaceAfterPt: 6,
+            })),
+          },
+          buildFooterShape(4, slides.length + 1),
+        ],
+      });
+    }
   }
 
   // Final Summary Slide

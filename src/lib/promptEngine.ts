@@ -726,7 +726,7 @@ export function generateScenePlan(params: {
     });
   }
 
-  // 2. Opening Main Topic Definition & Lesson Roadmap (NO direct quiz interruptions inside the video)
+  // 2. Opening Main Topic Definition, Early Child-Friendly Examples & Lesson Roadmap
   const topicDefEn =
     researched?.topicDefinitionEn?.trim() ||
     domain?.topicDefinitionEn ||
@@ -736,31 +736,44 @@ export function generateScenePlan(params: {
     domain?.topicDefinitionKn ||
     `ವ್ಯಾಖ್ಯಾನ: "${mainTopic}" ಎಂದರೆ ${effectiveSubs.join(', ')} ಹಂತ ಹಂತವಾಗಿ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ ಎಂಬುದನ್ನು ವಿವರಿಸುವ ಮುಖ್ಯ ಪಾಠವಾಗಿದೆ.`;
 
+  const introExamples = (researched?.introExamples && researched.introExamples.length > 0
+    ? researched.introExamples
+    : [
+        modules[0]?.exampleEn || `Right at home or school, we see "${mainTopic}" in action whenever ${effectiveSubs[0] || mainTopic} shows up around us.`,
+        modules[1]?.exampleEn || modules[0]?.secondExampleEn || `Another easy example is spotting how ${effectiveSubs[1] || effectiveSubs[0] || mainTopic} solves everyday tasks right before our eyes!`,
+      ]
+  ).slice(0, 2);
+
+  const introExamplesTextEn =
+    introExamples.length > 0
+      ? `Think of easy everyday examples first: ${introExamples.join(' And ')}`
+      : '';
+
   const fallbackOverviewEn =
     domain?.introSummary
-      ? `${topicDefEn} ${domain.introSummary} Together we will explore ${effectiveSubs.join(', ')} with clear definitions, step-by-step explanations, and multiple real-life examples.`
-      : `${topicDefEn} Welcome ${studentShort}! In this lesson, we will master ${effectiveSubs.join(', ')} through step-by-step explanations, everyday examples, key terms, and real-world applications.`;
+      ? `${topicDefEn} ${introExamplesTextEn} ${domain.introSummary} Together we will explore ${effectiveSubs.join(', ')} clearly.`
+      : `${topicDefEn} ${introExamplesTextEn} Welcome ${studentShort}! Together we will learn ${effectiveSubs.join(', ')} with clear steps and real-world examples.`;
   const overviewEn = researched?.overviewExplanationEn?.trim()
-    ? `${topicDefEn} ${researched.overviewExplanationEn.trim()}`
+    ? `${topicDefEn} ${researched.overviewExplanationEn.trim()} ${introExamplesTextEn}`
     : fallbackOverviewEn;
   const overviewKn =
     researched?.overviewExplanationKn?.trim()
       ? `${topicDefKn} ${researched.overviewExplanationKn.trim()}`
-      : `${topicDefKn} ಸ್ವಾಗತ ${studentShort}! ಇಂದು ನಾವು ${effectiveSubs.join(', ')} ಕುರಿತು ವ್ಯಾಖ್ಯಾನ ಮತ್ತು ಹಲವು ಉದಾಹರಣೆಗಳೊಂದಿಗೆ ಕಲಿಯೋಣ.`;
+      : `${topicDefKn} ಸ್ವಾಗತ ${studentShort}! ದಿನನಿತ್ಯದ ಸುಲಭ ಉದಾಹರಣೆಗಳೊಂದಿಗೆ ${effectiveSubs.join(', ')} ಕಲಿಯೋಣ.`;
   const overviewStudentEn =
     researched?.overviewStudentReactionEn?.trim() ||
-    `${teacherShort} Teacher! That clear definition of "${mainTopic}" makes the whole roadmap exciting—let us explore the definitions, rules, and examples for each sub-topic!`;
+    `${teacherShort} Teacher! Those everyday examples right at the start make "${mainTopic}" super easy for children to picture—let us explore every sub-topic definition and example!`;
   const overviewStudentKn =
     researched?.overviewStudentReactionKn?.trim() ||
-    `${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ವ್ಯಾಖ್ಯಾನ ತುಂಬಾ ಸ್ಪಷ್ಟವಾಗಿದೆ—ಪ್ರತಿಯೊಂದು ಉಪವಿಷಯದ ವಿವರಣೆ ಮತ್ತು ಉದಾಹರಣೆಗಳನ್ನು ನೋಡೋಣ!`;
+    `${teacherShort} ಟೀಚರ್! ಆರಂಭದಲ್ಲೇ ಈ ಸುಲಭ ಉದಾಹರಣೆಗಳನ್ನು ಕೇಳಿ "${mainTopic}" ತುಂಬಾ ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು!`;
 
   blueprints.push({
     sectionType: 'Hook',
-    title: `Definition & Roadmap: ${mainTopic}`,
-    keyword: 'DEFINITION',
+    title: `Definition & Intro Examples: ${mainTopic}`,
+    keyword: 'INTRO & EXAMPLES',
     emotion: 'Warm & Encouraging',
     camera: 'Balanced studio wide-to-medium push-in',
-    action: `Teacher ${teacherShort} introducing the clear Definition and Lesson Roadmap of "${mainTopic}" with Student ${studentShort}`,
+    action: `Teacher ${teacherShort} introducing the clear Definition and early everyday examples of "${mainTopic}" with Student ${studentShort}`,
     turns: [
       {
         speaker: 'primary',
@@ -772,7 +785,7 @@ export function generateScenePlan(params: {
         speaker: 'secondary',
         textEn: adaptSentenceForAge(overviewStudentEn, params.ageGroup),
         textKn: overviewStudentKn,
-        keyword: 'ROADMAP',
+        keyword: 'INTRO EXAMPLES',
       },
     ],
   });
@@ -1403,25 +1416,56 @@ export function generateChapterHomeworkPack(params: {
 
   const studyConceptNotes: StudyConceptNote[] =
     researched?.subTopicLessons?.length
-      ? researched.subTopicLessons.map((sub) => ({
+      ? researched.subTopicLessons.map((sub, idx) => ({
           subTopic: sub.subTopic,
           keyPoint: sub.keyword,
-          teacherExplanation: [sub.definitionEn, sub.teacherExplanationEn, sub.howItWorksEn]
+          definition:
+            sub.definitionEn?.trim() ||
+            modules[idx]?.definitionEn ||
+            `Definition: ${sub.subTopic} is an essential core idea of ${mainTopic}.`,
+          teacherExplanation: [sub.teacherExplanationEn, sub.howItWorksEn]
             .filter(Boolean)
             .join(' '),
-          realWorldExample: [sub.realWorldExampleEn, sub.secondExampleEn]
-            .filter(Boolean)
-            .join(' '),
+          realWorldExample:
+            sub.realWorldExampleEn?.trim() ||
+            modules[idx]?.exampleEn ||
+            `Everyday example showing ${sub.subTopic} in action.`,
+          secondExample:
+            sub.secondExampleEn?.trim() ||
+            modules[idx]?.secondExampleEn ||
+            `Additional school/home example demonstrating ${sub.subTopic}.`,
         }))
       : modules.map((mod) => ({
           subTopic: mod.title,
           keyPoint: mod.keyword,
-          teacherExplanation: `${mod.definitionEn} ${mod.teacherEn} ${mod.howItWorksEn}`,
-          realWorldExample: `${mod.exampleEn} ${mod.secondExampleEn}`,
+          definition: mod.definitionEn,
+          teacherExplanation: `${mod.teacherEn} ${mod.howItWorksEn}`,
+          realWorldExample: mod.exampleEn,
+          secondExample: mod.secondExampleEn,
         }));
 
   const extras = buildStudyExtras(mainTopic, modules, params.ageGroup);
   const vocabList = researched?.vocabulary?.length ? researched.vocabulary : extras.vocabulary;
+  const topicDefinitionText =
+    researched?.topicDefinitionEn?.trim() ||
+    domain?.topicDefinitionEn ||
+    `Definition: "${mainTopic}" explains how ${effectiveSubs.join(', ')} work together step by step with real-world examples.`;
+  const topicIntroExamplesList = (
+    researched?.introExamples?.length
+      ? researched.introExamples
+      : [
+          studyConceptNotes[0]?.realWorldExample || modules[0]?.exampleEn || `Around home, ${mainTopic} is easy to spot through ${effectiveSubs[0] || mainTopic}.`,
+          studyConceptNotes[1]?.realWorldExample || studyConceptNotes[0]?.secondExample || modules[0]?.secondExampleEn || `At school, ${mainTopic} helps us understand everyday systems step by step.`,
+        ]
+  ).slice(0, 2);
+  const applicationsText =
+    researched?.applicationsEn?.trim() ||
+    domain?.applicationsEn ||
+    `In daily life, science, and practical problem-solving, "${mainTopic}" helps learners apply ${effectiveSubs.join(', ')} confidently.`;
+  const memoryTipText =
+    researched?.memoryTipEn?.trim() ||
+    domain?.memoryTipEn ||
+    `Memory Tip: Learn "${mainTopic}" in 3 clean steps — Definition -> How It Works -> Real-World Examples!`;
 
   const items: HomeworkQuestionItem[] = [];
   const seenHwKeys = new Set<string>();
@@ -1589,12 +1633,12 @@ export function generateChapterHomeworkPack(params: {
 
   const finalHomeworkItems = items.slice(0, 40);
 
-  // Build Study & Practice Deck items (SAME chapter concepts, DIFFERENT from video checks)
+  // Build Study & PPT Practice Deck items (more Quizzes + Fill-in-the-Blanks + Short Q&As, kept distinct from Assignment bank)
   const studyPracticeItems: HomeworkQuestionItem[] = [];
   const seenStudyKeys = new Set<string>();
   const pushStudyItem = (candidate: HomeworkQuestionItem) => {
     const fp = normalizeQuestionFingerprint(candidate.question);
-    if (!fp || seenStudyKeys.has(fp) || isAskedInVideo(candidate.question)) return;
+    if (!fp || seenStudyKeys.has(fp) || seenHwKeys.has(fp) || isAskedInVideo(candidate.question)) return;
     seenStudyKeys.add(fp);
     studyPracticeItems.push(candidate);
   };
@@ -1603,41 +1647,81 @@ export function generateChapterHomeworkPack(params: {
     pushStudyItem({ ...item, id: item.id || `study_ai_${idx + 1}` });
   });
 
-  if (studyPracticeItems.length < 3) {
-    modules.forEach((mod, idx) => {
-      const alt = extras.altQuestions[idx % extras.altQuestions.length];
-      pushStudyItem({
-        id: `study_mcq_${idx + 1}`,
-        type: 'mcq',
-        subTopic: mod.title,
-        question: alt.mcqQuestion,
-        options: alt.mcqOptions,
-        answer: alt.mcqAnswer,
-        explanation: alt.mcqExplanation,
-      });
-      pushStudyItem({
-        id: `study_blank_${idx + 1}`,
-        type: 'fill_blank',
-        subTopic: mod.title,
-        question: alt.blankPrompt,
-        answer: alt.blankAnswer,
-        explanation: alt.blankExplanation,
-      });
-      pushStudyItem({
-        id: `study_qa_${idx + 1}`,
-        type: 'short_qa',
-        subTopic: mod.title,
-        question: alt.shortQuestion,
-        answer: alt.shortAnswer,
-        explanation: `Study Deck Challenge based on "${mod.title}" in "${mainTopic}".`,
-      });
+  modules.forEach((mod, idx) => {
+    const alt = extras.altQuestions[idx % extras.altQuestions.length];
+    pushStudyItem({
+      id: `study_mcq_${idx + 1}`,
+      type: 'mcq',
+      subTopic: mod.title,
+      question: `PPT Practice Quiz #${idx + 1}: ${alt.mcqQuestion}`,
+      options: alt.mcqOptions,
+      answer: alt.mcqAnswer,
+      explanation: alt.mcqExplanation,
     });
+    pushStudyItem({
+      id: `study_blank_${idx + 1}`,
+      type: 'fill_blank',
+      subTopic: mod.title,
+      question: `PPT Fill-in-the-Blank #${idx + 1}: ${alt.blankPrompt}`,
+      answer: alt.blankAnswer,
+      explanation: alt.blankExplanation,
+    });
+    pushStudyItem({
+      id: `study_qa_${idx + 1}`,
+      type: 'short_qa',
+      subTopic: mod.title,
+      question: `Concept Reflection #${idx + 1}: ${alt.shortQuestion}`,
+      answer: alt.shortAnswer,
+      explanation: `Study Deck Challenge based on "${mod.title}" in "${mainTopic}".`,
+    });
+  });
+
+  // Guarantee at least 6 MCQs and 6 Fill-in-the-Blanks for rich PPT slides & continuous PPT-to-Video checkpoints
+  let quizTopUp = 0;
+  while (studyPracticeItems.filter((i) => i.type === 'mcq').length < 6 && quizTopUp < 10) {
+    const mod = modules[quizTopUp % modules.length];
+    const note = studyConceptNotes[quizTopUp % studyConceptNotes.length];
+    const vItem = vocabList[quizTopUp % Math.max(1, vocabList.length)];
+    pushStudyItem({
+      id: `study_topup_mcq_${quizTopUp + 1}`,
+      type: 'mcq',
+      subTopic: mod.title,
+      question: `Concept Quiz (${mod.title}): What best defines the key role of "${vItem?.term || mod.title}" in "${mainTopic}"?`,
+      options: [
+        vItem?.meaning || note?.definition || mod.quizAnswer,
+        'It only works without any step-by-step pattern',
+        'It has no real-world example anywhere',
+        'None of these apply to this topic',
+      ],
+      answer: vItem?.meaning || note?.definition || mod.quizAnswer,
+      explanation: note?.realWorldExample || mod.quizExplanation,
+    });
+    quizTopUp += 1;
+  }
+
+  let blankTopUp = 0;
+  while (studyPracticeItems.filter((i) => i.type === 'fill_blank').length < 6 && blankTopUp < 10) {
+    const mod = modules[blankTopUp % modules.length];
+    const note = studyConceptNotes[blankTopUp % studyConceptNotes.length];
+    const vItem = vocabList[(blankTopUp + 1) % Math.max(1, vocabList.length)];
+    const blankAns = vItem?.term || mod.blankAnswer || mod.title;
+    pushStudyItem({
+      id: `study_topup_blank_${blankTopUp + 1}`,
+      type: 'fill_blank',
+      subTopic: mod.title,
+      question: `PPT Quick Blank #${blankTopUp + 1}: Under "${mod.title}", the term _____ refers to: ${
+        vItem?.meaning || `the core working principle inside ${mainTopic}`
+      }.`,
+      answer: blankAns,
+      explanation: note?.secondExample || mod.blankExplanation,
+    });
+    blankTopUp += 1;
   }
 
   const lessonSummary = [
     researched?.lessonSummary?.trim() ||
       domain?.introSummary ||
-      `In "${mainTopic}", ${params.teacherName} and ${params.studentName} explored how core principles work together through visual chalkboard examples.`,
+      `In "${mainTopic}", ${params.teacherName} and ${params.studentName} explored clear definitions, step-by-step concepts, and everyday examples.`,
     `Sub-Topics Covered: ${effectiveSubs.join(', ')}.`,
     params.previousLesson?.topic
       ? `Revision Continuity: Opened by revising "${params.previousLesson.topic}" before connecting to "${mainTopic}".`
@@ -1660,6 +1744,10 @@ export function generateChapterHomeworkPack(params: {
     ageGroup: params.ageGroup,
     language: params.language,
     lessonSummary,
+    topicDefinition: topicDefinitionText,
+    topicIntroExamples: topicIntroExamplesList,
+    studyApplications: applicationsText,
+    studyMemoryTip: memoryTipText,
     items: finalHomeworkItems,
     studyConceptNotes,
     studyVocabulary: vocabList,
@@ -1674,14 +1762,23 @@ export function generateChapterHomeworkPack(params: {
 }
 
 export function ensureStudyDeckFields(pack: HomeworkPack): HomeworkPack {
+  const hasRichNotes =
+    Boolean(pack.studyConceptNotes?.length) &&
+    Boolean(pack.studyConceptNotes?.[0]?.definition) &&
+    Boolean(pack.studyConceptNotes?.[0]?.secondExample);
+  const mcqCount = (pack.studyPracticeItems || []).filter((i) => i.type === 'mcq').length;
+  const blankCount = (pack.studyPracticeItems || []).filter((i) => i.type === 'fill_blank').length;
+
   if (
-    pack.studyPracticeItems &&
-    pack.studyPracticeItems.length > 0 &&
-    pack.studyConceptNotes &&
-    pack.studyConceptNotes.length > 0
+    hasRichNotes &&
+    pack.topicDefinition &&
+    pack.topicIntroExamples?.length &&
+    mcqCount >= 5 &&
+    blankCount >= 5
   ) {
     return pack;
   }
+
   const fresh = generateChapterHomeworkPack({
     projectId: pack.projectId,
     projectName: pack.projectName,
@@ -1695,16 +1792,458 @@ export function ensureStudyDeckFields(pack: HomeworkPack): HomeworkPack {
     ageGroup: pack.ageGroup,
     language: pack.language,
   });
+
+  const mergedNotes = (pack.studyConceptNotes?.length ? pack.studyConceptNotes : fresh.studyConceptNotes || []).map(
+    (note, idx) => {
+      const fNote = fresh.studyConceptNotes?.[idx];
+      return {
+        ...note,
+        definition: note.definition || fNote?.definition || `Definition: ${note.subTopic} is an essential building block of ${pack.mainTopic}.`,
+        secondExample:
+          note.secondExample ||
+          fNote?.secondExample ||
+          `Everyday Practice Example: Students can observe ${note.subTopic} in school projects and daily routines related to ${pack.mainTopic}.`,
+      };
+    }
+  );
+
+  const mergedPractice = [...(pack.studyPracticeItems || [])];
+  const seenQ = new Set(mergedPractice.map((p) => normalizeQuestionFingerprint(p.question)));
+  for (const candidate of fresh.studyPracticeItems || []) {
+    const fp = normalizeQuestionFingerprint(candidate.question);
+    if (fp && !seenQ.has(fp)) {
+      seenQ.add(fp);
+      mergedPractice.push(candidate);
+    }
+  }
+
   return {
     ...pack,
-    studyConceptNotes: pack.studyConceptNotes?.length ? pack.studyConceptNotes : fresh.studyConceptNotes,
+    topicDefinition: pack.topicDefinition || fresh.topicDefinition,
+    topicIntroExamples: pack.topicIntroExamples?.length ? pack.topicIntroExamples : fresh.topicIntroExamples,
+    studyApplications: pack.studyApplications || fresh.studyApplications,
+    studyMemoryTip: pack.studyMemoryTip || fresh.studyMemoryTip,
+    studyConceptNotes: mergedNotes,
     studyVocabulary: pack.studyVocabulary?.length ? pack.studyVocabulary : fresh.studyVocabulary,
     studyFunFact: pack.studyFunFact || fresh.studyFunFact,
     studyActivity: pack.studyActivity || fresh.studyActivity,
-    studyPracticeItems: pack.studyPracticeItems?.length
-      ? pack.studyPracticeItems
-      : fresh.studyPracticeItems,
+    studyPracticeItems: mergedPractice,
   };
+}
+
+function scrubSlideLanguage(raw: string): string {
+  return String(raw || '')
+    .replace(/\b(?:next\s+slide|on\s+this\s+slide|slide\s*\d+|ppt\s+practice\s+quiz\s*#?\d*\s*:?|ppt\s+fill-in-the-blank\s*#?\d*\s*:?|ppt\s+quick\s+blank\s*#?\d*\s*:?|ppt\s+quiz\s*:?|ppt\s+blank\s*:?)\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Generates a continuous, engaging Teacher-Student cartoon video directly from the exact
+ * generated PPT pack — NEVER treating it mechanically as "Slide 1... Slide 2...", while weaving in
+ * topic intro Definition + Examples, every Sub-Topic Definition & MORE Examples, and MORE Quiz + Fill-in-the-Blanks!
+ */
+export function generateContinuousVideoFromPpt(params: {
+  pack: HomeworkPack;
+  durationSec: number;
+  aspectRatio: AspectRatio;
+  character?: CharacterProfile;
+  secondaryCharacter?: CharacterProfile;
+  twoWayDialogueEnabled?: boolean;
+  templateId?: string;
+}): SceneItem[] {
+  const enrichedPack = ensureStudyDeckFields(params.pack);
+  const teacher =
+    params.character ||
+    DEFAULT_CHARACTERS.find((c) => c.isMascot) ||
+    DEFAULT_CHARACTERS[0];
+  const student =
+    params.secondaryCharacter ||
+    DEFAULT_CHARACTERS.find((c) => c.id === 'char-anaya-girl') ||
+    DEFAULT_CHARACTERS.find((c) => c.id !== teacher.id) ||
+    DEFAULT_CHARACTERS[1];
+  const twoWay = params.twoWayDialogueEnabled !== false;
+  const teacherShort = teacher.name.split('(')[0].trim();
+  const studentShort = student.name.split('(')[0].trim();
+  const template = VIDEO_TEMPLATES.find((t) => t.id === params.templateId);
+  const mainTopic = enrichedPack.mainTopic;
+  const ageGroup = enrichedPack.ageGroup;
+  const domain = pickDomainMatch(mainTopic, enrichedPack.subTopics);
+
+  const blueprints: RawSceneBlueprint[] = [];
+
+  // 1. Seamless Opening: Definition + Kid-Friendly Examples Right in the Introduction
+  const topicDef = scrubSlideLanguage(
+    enrichedPack.topicDefinition ||
+      `Definition: ${mainTopic} explains how ${enrichedPack.subTopics.join(', ')} work together cleanly.`
+  );
+  const introExList = (enrichedPack.topicIntroExamples || []).map(scrubSlideLanguage).filter(Boolean);
+  const introNarrative = [
+    `Welcome ${studentShort}! Today we explore "${mainTopic}" seamlessly from start to finish!`,
+    topicDef,
+    introExList.length > 0
+      ? `Think of these easy examples right away: ${introExList.join(' Plus, ')}`
+      : '',
+    `As we go along together, we will uncover definitions, plenty of everyday examples, and fun interactive Quizzes and Fill-in-the-Blanks!`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  blueprints.push({
+    sectionType: 'Hook',
+    title: `Intro Definition & Everyday Examples: ${mainTopic}`,
+    keyword: 'INTRO & EXAMPLES',
+    emotion: 'Warm & Encouraging',
+    camera: 'Balanced studio wide-to-medium push-in',
+    action: `Teacher ${teacherShort} welcoming Student ${studentShort} with a child-friendly Definition and immediate everyday examples of "${mainTopic}"`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(introNarrative, ageGroup),
+        textKn: `ಸ್ವಾಗತ ${studentShort}! ಇಂದು "${mainTopic}" ವ್ಯಾಖ್ಯಾನ ಮತ್ತು ಸುಲಭ ದೈನಂದಿನ ಉದಾಹರಣೆಗಳೊಂದಿಗೆ ಪಾಠವನ್ನು ನಿರಂತರವಾಗಿ ಕಲಿಯೋಣ!`,
+        keyword: 'DEFINITION',
+      },
+      {
+        speaker: 'secondary',
+        textEn: adaptSentenceForAge(
+          `That makes "${mainTopic}" super easy to picture right away, ${teacherShort} Teacher! Let us dive into all the sub-topics, extra examples, and brain checks!`,
+          ageGroup
+        ),
+        textKn: `ಆರಂಭದಲ್ಲೇ ಇಷ್ಟು ಸುಲಭ ಉದಾಹರಣೆಗಳು ಸಿಕ್ಕಿದ್ದರಿಂದ "${mainTopic}" ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು ಟೀಚರ್! ಮುಂದುವರಿಸೋಣ!`,
+        keyword: 'EXAMPLES',
+      },
+    ],
+  });
+
+  // Separate PPT quizzes and fill-in-the-blanks so we weave them organically through the class
+  const practiceItems = enrichedPack.studyPracticeItems || [];
+  const mcqs = practiceItems.filter((i) => i.type === 'mcq');
+  const blanks = practiceItems.filter((i) => i.type === 'fill_blank');
+  let mcqCursor = 0;
+  let blankCursor = 0;
+
+  const pushInteractiveCheckpointScene = (item: HomeworkQuestionItem, labelIndex: number) => {
+    const cleanQ = scrubSlideLanguage(item.question);
+    const cleanA = scrubSlideLanguage(item.answer);
+    const cleanExpl = scrubSlideLanguage(item.explanation);
+    const cleanSub = scrubSlideLanguage(item.subTopic) || mainTopic;
+    const isMcq = item.type === 'mcq';
+    const optText =
+      isMcq && item.options && item.options.length > 0
+        ? ` Choose carefully: ${item.options
+            .slice(0, 4)
+            .map((opt, oi) => `(${String.fromCharCode(65 + oi)}) ${scrubSlideLanguage(opt)}`)
+            .join(', ')}.`
+        : '';
+
+    blueprints.push({
+      sectionType: 'Interactive Question',
+      title: `${isMcq ? 'Quick Quiz' : 'Fill in the Blank'} #${labelIndex}: ${cleanSub}`,
+      keyword: isMcq ? 'QUIZ CHECK' : 'FILL BLANK',
+      emotion: 'Curious & Playful',
+      camera: 'Interactive Smartboard zoom-in',
+      action: `Teacher ${teacherShort} pausing smoothly for an interactive ${isMcq ? 'Quiz' : 'Fill-in-the-Blank'} with Student ${studentShort}`,
+      turns: [
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(
+            `Quick brain pause! ${cleanQ}${optText} Take 3 seconds to think! ... Ready?`,
+            ageGroup
+          ),
+          textKn: `ಚಿಕ್ಕ ಮೆದುಳಿನ ಪರೀಕ್ಷೆ! ${cleanQ} ... 3 ಸೆಕೆಂಡು ಯೋಚಿಸಿ!`,
+          keyword: isMcq ? 'QUIZ TIME' : 'FILL IN BLANK',
+        },
+        {
+          speaker: 'secondary',
+          textEn: adaptSentenceForAge(
+            isMcq
+              ? `Ooh, I remember from our explanation and examples, ${teacherShort} Teacher! Is the answer "${cleanA}"?`
+              : `Aha! The missing word in that blank is "${cleanA}", right ${teacherShort} Teacher?`,
+            ageGroup
+          ),
+          textKn: `ಓಹ್, ನಮ್ಮ ಉದಾಹರಣೆಯಿಂದ ಸರಿಯಾದ ಉತ್ತರ "${cleanA}" ಎಂದು ನನಗೆ ಗೊತ್ತಿದೆ ಟೀಚರ್!`,
+          keyword: cleanA.toUpperCase().slice(0, 14) || 'ANSWER',
+        },
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(
+            `Spot on ${studentShort}! Yes, the answer is "${cleanA}". ${cleanExpl}`,
+            ageGroup
+          ),
+          textKn: `ಸರಿಯಾದ ಉತ್ತರ ${studentShort}! ಉತ್ತರ: "${cleanA}".`,
+          keyword: 'CORRECT',
+        },
+      ],
+    });
+  };
+
+  // 2. Continuous Sub-Topic Flow: Definition + Explanation -> Multiple Examples (3 examples!) -> Interleaved Quiz + Fill-Blank
+  const notes = enrichedPack.studyConceptNotes || [];
+  let checkpointNum = 1;
+
+  notes.forEach((note, idx) => {
+    const subTitle = scrubSlideLanguage(note.subTopic) || `Concept ${idx + 1}`;
+    const defText = scrubSlideLanguage(
+      note.definition || `Definition: ${subTitle} is a vital step inside ${mainTopic}.`
+    );
+    const explText = scrubSlideLanguage(note.teacherExplanation);
+    const ex1 = scrubSlideLanguage(note.realWorldExample);
+    const ex2 = scrubSlideLanguage(
+      note.secondExample ||
+        `You can also watch ${subTitle} at work when students compare everyday objects in a simple home experiment.`
+    );
+    const fallbackExtraEx =
+      domain?.modules[(idx + 1) % domain.modules.length]?.exampleEn ||
+      `And think of one more clear example: during outdoor nature walks or school science kits, spotting ${subTitle} shows ${mainTopic} right before your eyes!`;
+    const ex3 = scrubSlideLanguage(fallbackExtraEx);
+
+    const transitionLead =
+      idx === 0
+        ? `Let us start naturally with ${subTitle}.`
+        : `Building smoothly on that idea, let us connect directly to ${subTitle}.`;
+
+    // Scene A: Definition & Clear Flowing Explanation
+    blueprints.push({
+      sectionType: idx === 0 ? 'Introduction' : 'Main Concept',
+      title: `${subTitle} — Definition & Concept Flow`,
+      keyword: cleanKeywordToken(note.keyPoint || subTitle, `STEP${idx + 1}`),
+      emotion: 'Focused & Encouraging',
+      camera: idx % 2 === 0 ? 'Balanced 3/4 classroom medium shot' : 'Slow lateral pan across green board',
+      action: `Teacher ${teacherShort} seamlessly explaining the Definition and inner working of "${subTitle}" with Student ${studentShort}`,
+      turns: [
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(`${transitionLead} ${defText} ${explText}`, ageGroup),
+          textKn: `${subTitle}: ${defText}`,
+          keyword: cleanKeywordToken(note.keyPoint || subTitle, 'CONCEPT'),
+        },
+        {
+          speaker: 'secondary',
+          textEn: adaptSentenceForAge(
+            `Oh, now ${subTitle} connects cleanly with what we learned earlier! Can we walk through a few everyday examples so I see it clearly?`,
+            ageGroup
+          ),
+          textKn: `ಈಗ ${subTitle} ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು! ಇದಕ್ಕೆ ಇನ್ನಷ್ಟು ದೈನಂದಿನ ಉದಾಹರಣೆಗಳನ್ನು ನೋಡೋಣವೇ?`,
+          keyword: 'CURIOUS',
+        },
+      ],
+    });
+
+    // Scene B: More Examples in Action (3 rich everyday examples)
+    blueprints.push({
+      sectionType: 'Real-World Example',
+      title: `More Examples in Action: ${subTitle}`,
+      keyword: 'MORE EXAMPLES',
+      emotion: 'Delighted Discovery',
+      camera: idx % 2 === 0 ? 'Wide collaborative discovery view' : 'Warm classroom two-shot close-in',
+      action: `Teacher ${teacherShort} walking Student ${studentShort} through multiple concrete real-world examples of "${subTitle}"`,
+      turns: [
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(`Look at two real situations right away: ${ex1} Next, ${ex2}`, ageGroup),
+          textKn: `ಈ ಎರಡು ಸುಲಭ ಉದಾಹರಣೆಗಳನ್ನು ನೋಡಿ: ${ex1}`,
+          keyword: 'EXAMPLES 1-2',
+        },
+        {
+          speaker: 'secondary',
+          textEn: adaptSentenceForAge(
+            `Wait—${teacherShort} Teacher! Seeing both examples makes ${subTitle} stick in my head! Give us one more quick example too!`,
+            ageGroup
+          ),
+          textKn: `ಟೀಚರ್! ಈ ಎರಡು ಉದಾಹರಣೆಗಳು ತುಂಬಾ ಚೆನ್ನಾಗಿವೆ! ಇನ್ನೂ ಒಂದು ಸುಲಭ ಉದಾಹರಣೆ ಹೇಳಿ!`,
+          keyword: 'MORE EXAMPLES',
+        },
+        {
+          speaker: 'primary',
+          textEn: adaptSentenceForAge(ex3, ageGroup),
+          textKn: `ಖಂಡಿತ! ${ex3}`,
+          keyword: 'EXAMPLE 3',
+        },
+      ],
+    });
+
+    // Scene C & D: Interleave BOTH a Quiz MCQ and a Fill-in-the-Blank directly from PPT practice items
+    if (mcqCursor < mcqs.length) {
+      pushInteractiveCheckpointScene(mcqs[mcqCursor], checkpointNum++);
+      mcqCursor += 1;
+    }
+    if (blankCursor < blanks.length) {
+      pushInteractiveCheckpointScene(blanks[blankCursor], checkpointNum++);
+      blankCursor += 1;
+    }
+  });
+
+  // 3. Flowing Key Terms, Memory Tip, Applications & Fun Fact
+  const vocabSummary = (enrichedPack.studyVocabulary || [])
+    .slice(0, 4)
+    .map((v) => `${scrubSlideLanguage(v.term)}: ${scrubSlideLanguage(v.meaning)}`)
+    .join(' | ');
+  const appText = scrubSlideLanguage(enrichedPack.studyApplications || '');
+  const tipText = scrubSlideLanguage(enrichedPack.studyMemoryTip || '');
+  const factText = scrubSlideLanguage(enrichedPack.studyFunFact || '');
+
+  blueprints.push({
+    sectionType: 'Real-World Example',
+    title: `Real Applications, Key Terms & Discovery Fact`,
+    keyword: 'APPLICATIONS',
+    emotion: 'Delighted Discovery',
+    camera: 'Medium Smartboard highlight shot',
+    action: `Teacher ${teacherShort} connecting key terms, memory trick, real-world uses, and fun discovery facts seamlessly`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(
+          `Look how everything ties together in daily life: ${appText} Remember these key terms: ${vocabSummary}.`,
+          ageGroup
+        ),
+        textKn: `ದೈನಂದಿನ ಜೀವನದ ಉಪಯೋಗಗಳು ಮತ್ತು ಮುಖ್ಯ ಪದಗಳು: ${appText}`,
+        keyword: 'APPLICATIONS',
+      },
+      {
+        speaker: 'secondary',
+        textEn: adaptSentenceForAge(
+          `Those key terms make total sense now! What is your quick memory tip and fun discovery fact before our final practice challenge?`,
+          ageGroup
+        ),
+        textKn: `ಮುಖ್ಯ ಪದಗಳು ಸ್ಪಷ್ಟವಾಗಿವೆ! ಈಗ ನೆನಪಿನ ತಂತ್ರ ಮತ್ತು ಆಸಕ್ತಿದಾಯಕ ಸಂಗತಿ ಹೇಳುತ್ತೀರಾ?`,
+        keyword: 'MEMORY TIP',
+      },
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(`${tipText} And here is a cool bonus: ${factText}`, ageGroup),
+        textKn: `${tipText} ${factText}`,
+        keyword: 'FUN FACT',
+      },
+    ],
+  });
+
+  // 4. Extra Rapid-Fire Quiz & Fill-in-the-Blank Checkpoints (so we include MORE quizzes & fill-in-the-blanks!)
+  while (mcqCursor < Math.min(mcqs.length, 5) || blankCursor < Math.min(blanks.length, 5)) {
+    if (mcqCursor < Math.min(mcqs.length, 5)) {
+      pushInteractiveCheckpointScene(mcqs[mcqCursor], checkpointNum++);
+      mcqCursor += 1;
+    }
+    if (blankCursor < Math.min(blanks.length, 5)) {
+      pushInteractiveCheckpointScene(blanks[blankCursor], checkpointNum++);
+      blankCursor += 1;
+    }
+  }
+
+  // 5. Continuous Chapter Summary & Separate Assignment Documents Sign-off
+  blueprints.push({
+    sectionType: 'Conclusion',
+    title: `Complete Summary & Practice Takeaways: ${mainTopic}`,
+    keyword: 'SUMMARY',
+    emotion: 'Proud & Inspiring',
+    camera: 'Smooth pull-back classroom view',
+    action: `Teacher ${teacherShort} and Student ${studentShort} wrapping up the continuous lesson smoothly`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(
+          `What a great journey through "${mainTopic}"! ${scrubSlideLanguage(enrichedPack.lessonSummary)}`,
+          ageGroup
+        ),
+        textKn: `"${mainTopic}" ಪಾಠದ ಸಂಪೂರ್ಣ ಸಾರಾಂಶ: ${scrubSlideLanguage(enrichedPack.lessonSummary)}`,
+        keyword: 'SUMMARY',
+      },
+      {
+        speaker: 'secondary',
+        textEn: adaptSentenceForAge(
+          `Thank you ${teacherShort} Teacher! All those definitions, extra examples, quizzes, and fill-in-the-blanks helped everything click!`,
+          ageGroup
+        ),
+        textKn: `ಧನ್ಯವಾದಗಳು ${teacherShort} ಟೀಚರ್! ಹೆಚ್ಚಿನ ಉದಾಹರಣೆಗಳು ಮತ್ತು ರಸಪ್ರಶ್ನೆಗಳಿಂದ ಎಲ್ಲವೂ ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಯಿತು!`,
+        keyword: 'MASTERED',
+      },
+    ],
+  });
+
+  const hwCount = enrichedPack.items.length || 24;
+  blueprints.push({
+    sectionType: 'Call to Action',
+    title: `Assignment Worksheet & Answer Key (${hwCount} Questions)`,
+    keyword: 'ASSIGNMENT',
+    emotion: 'Celebratory',
+    camera: 'Clean centered studio sign-off',
+    action: `Teacher and Student pointing learners to separate Assignment Questions and Answer Key downloads`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: `Ready to test yourself further on "${mainTopic}"? Download the separate ${hwCount}-question Student Assignment Worksheet (Questions Only) plus the Teacher Answer Key in Word and PDF!`,
+        textKn: `"${mainTopic}" ಪಾಠಕ್ಕಾಗಿ ${hwCount} ಪ್ರಶ್ನೆಗಳ ಪ್ರತ್ಯೇಕ ಅಸೈನ್‌ಮೆಂಟ್ ಮತ್ತು ಉತ್ತರ ಪತ್ರವನ್ನು Word ಅಥವಾ PDF ರೂಪದಲ್ಲಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ!`,
+        keyword: 'ASSIGNMENT',
+      },
+      {
+        speaker: 'secondary',
+        textEn: `Count me in! I will solve every assignment question first and then check the separate Answer Key! Keep learning with NATTON SkillX Junior!`,
+        textKn: `ನಾನು ಮೊದಲು ಎಲ್ಲಾ ಪ್ರಶ್ನೆಗಳನ್ನು ಬಿಡಿಸಿ ನಂತರ ಉತ್ತರ ಪತ್ರವನ್ನು ಪರಿಶೀಲಿಸುತ್ತೇನೆ! NATTON SkillX Junior ಜೊತೆ ಕಲಿಯುತ್ತಿರಿ!`,
+        keyword: 'NATTON JUNIOR',
+      },
+    ],
+  });
+
+  const targetSec = Math.max(params.durationSec, blueprints.length * 6);
+  const avgSec = Math.max(6, Math.round(targetSec / blueprints.length));
+
+  return blueprints.map((bp, idx) => {
+    const env = NATTON_ENVIRONMENTS[idx % NATTON_ENVIRONMENTS.length];
+    const allocatedSec =
+      bp.sectionType === 'Real-World Example' || bp.sectionType === 'Interactive Question'
+        ? Math.max(7, avgSec)
+        : avgSec;
+
+    const finalTurns = twoWay ? bp.turns : [bp.turns[0]];
+    const combinedEn = finalTurns.map((t) => t.textEn).join(' ');
+    const combinedKn = finalTurns.map((t) => t.textKn).join(' ');
+
+    const structuredPrompt = {
+      characterIdentity: twoWay
+        ? `${teacher.name} (Teacher) + ${student.name} (Student)`
+        : `${teacher.name} (${teacher.characterCode}, ${teacher.roleType})`,
+      characterReference: teacher.referenceImage,
+      characterClothing: `${teacher.clothing} (${teacher.clothingColors})`,
+      environment: `${env.name} — NATTON Junior Future Learning World`,
+      action: bp.action,
+      emotion: bp.emotion,
+      camera: bp.camera,
+      lighting: `${env.lighting}, soft shadows, high-clarity cartoon rim light`,
+      composition: `${params.aspectRatio} safe-area framed for ${template?.title || 'Continuous PPT Lesson'}`,
+      brandPalette: 'Primary Navy #071B4D, Bright Cyan #25B9E6, Turquoise #20C5D8, Orange #F47B32, Light #F5FAFD',
+      animation: 'Continuous Teacher-Student classroom dialogue with lip-sync',
+      durationSec: allocatedSec,
+      aspectRatio: params.aspectRatio,
+      negativePrompt: teacher.negativePrompt || GLOBAL_NEGATIVE_PROMPT,
+    };
+
+    return {
+      id: `scene-${idx + 1}`,
+      order: idx + 1,
+      sectionType: bp.sectionType,
+      title: bp.title,
+      narrationEn: combinedEn.slice(0, 1180),
+      narrationKn: combinedKn.slice(0, 1180),
+      dialogueTurns: finalTurns.slice(0, 10),
+      subtitleKeyword: bp.keyword,
+      visualPrompt: `[${structuredPrompt.characterIdentity}] Action: ${structuredPrompt.action}. Environment: ${structuredPrompt.environment}.`,
+      structuredPrompt,
+      environmentImage: env.image,
+      characterImage: teacher.referenceImage,
+      cameraStyle: bp.camera,
+      emotion: bp.emotion,
+      transitionType: idx === 0 ? 'Crossfade' : idx % 2 === 0 ? 'Slide Cyan' : 'Crossfade',
+      sfxCue:
+        bp.sectionType === 'Hook'
+          ? 'Spark'
+          : bp.sectionType === 'Interactive Question'
+            ? 'Pop'
+            : bp.sectionType === 'Call to Action'
+              ? 'Celebration'
+              : 'Chime',
+      durationSec: allocatedSec,
+      status: 'Queued',
+    };
+  });
 }
 
 export function generateInteractiveCharacterReply(params: {

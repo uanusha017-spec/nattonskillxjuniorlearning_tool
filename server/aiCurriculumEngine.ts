@@ -175,6 +175,12 @@ export async function researchTopicAndBuildScript(params: {
         type: 'string',
         description: 'Natural Kannada definition of the Main Topic.',
       },
+      introExamples: {
+        type: 'array',
+        description:
+          '2 simple, relatable everyday examples included right in the opening topic introduction so children understand the big idea immediately.',
+        items: { type: 'string' },
+      },
       overviewExplanationEn: {
         type: 'string',
         description:
@@ -298,7 +304,7 @@ export async function researchTopicAndBuildScript(params: {
       studyPracticeItems: {
         type: 'array',
         description:
-          '6 additional distinct practice questions (2 mcq, 2 fill_blank, 2 short_qa) for the Study Companion PPTX/PDF.',
+          '12 to 15 additional distinct practice questions (5-6 mcq, 5-6 fill_blank, 2-3 short_qa) for the Study Companion PPTX/PDF and PPT-to-video checkpoints, different from homeAssignmentItems.',
         items: {
           type: 'object',
           properties: {
@@ -316,6 +322,7 @@ export async function researchTopicAndBuildScript(params: {
     required: [
       'topicDefinitionEn',
       'topicDefinitionKn',
+      'introExamples',
       'overviewExplanationEn',
       'overviewExplanationKn',
       'overviewStudentReactionEn',
@@ -341,10 +348,11 @@ export async function researchTopicAndBuildScript(params: {
     `Age Group: ${params.ageGroup} | Language: ${params.language}`,
     `\nSTRICT PEDAGOGICAL RULES:`,
     `1. NO DIRECT QUIZ QUESTIONS IN THE VIDEO SCRIPT: Do NOT put MCQ quizzes or fill-in-the-blank tests inside topic explanations, overview, or subTopicLessons! The video must focus 100% on rich teaching: Clear Definition, Detailed Step-by-Step Explanation, Visual Mental Model, TWO Everyday Examples per sub-topic, Key Terms, Memory Tricks, Real-World Applications, and Fun Facts.`,
-    `2. Main Topic Definition ("topicDefinitionEn" & "overviewExplanationEn"): Start with a crystal-clear Definition of "${mainTopic}", explain why it matters, and preview every sub-topic clearly.`,
+    `2. Main Topic Definition & Intro Examples ("topicDefinitionEn", "introExamples", "overviewExplanationEn"): Start with a crystal-clear Definition of "${mainTopic}", add 2 relatable everyday examples children immediately recognize in "introExamples", and preview every sub-topic clearly.`,
     `3. Sub-Topic Lessons ("subTopicLessons"): For EACH sub-topic, provide a clear Definition ("definitionEn"), detailed working explanation ("teacherExplanationEn"), clarifying follow-up ("howItWorksEn"), curious student connection ("studentResponseEn"), and TWO distinct concrete examples ("realWorldExampleEn" and "secondExampleEn").`,
     `4. Extra Video Content ("applicationsEn", "memoryTipEn", "vocabulary", "funFact"): Provide rich applications, memory tricks, and surprising facts so the video goes far beyond surface notes.`,
-    `5. Post-Video Home Assignment ("homeAssignmentItems"): Put ALL 26+ assessment questions here (10 "mcq" with 4 options, 10 "fill_blank" containing "_____", and 6 "short_qa") to be saved in the Admin Panel.`,
+    `5. Study PPT Quizzes & Fill-in-the-Blanks ("studyPracticeItems"): Generate 12-15 distinct interactive study items (5-6 "mcq" with 4 options, 5-6 "fill_blank" with "_____", and 2-3 "short_qa") covering every sub-topic for the PPT presentation and PPT-to-Video checks.`,
+    `6. Post-Video Home Assignment ("homeAssignmentItems"): Put ALL 26+ separate assignment questions here (10 "mcq" with 4 options, 10 "fill_blank" containing "_____", and 6 "short_qa") distinct from studyPracticeItems.`,
     `\nRESEARCH NOTES FROM GOOGLE / WEB SOURCES:\n${researchNotes.slice(0, 12000)}`,
   ].join('\n');
 
@@ -352,7 +360,7 @@ export async function researchTopicAndBuildScript(params: {
     model: 'gemini-helium',
     input: scriptPrompt,
     system_instruction:
-      'You are an interactive K-12 curriculum author. Output valid JSON strictly matching the schema. Emphasize clear definitions, step-by-step explanations, and multiple concrete examples inside the video lesson, keeping all quiz items in homeAssignmentItems and studyPracticeItems.',
+      'You are an interactive K-12 curriculum author. Output valid JSON strictly matching the schema. Emphasize clear definitions, step-by-step explanations, and multiple concrete examples inside the video lesson, keeping separate quiz/fill-blank sets for studyPracticeItems vs homeAssignmentItems.',
     generation_config: { thinking_level: 'low' },
     response_format: {
       type: 'text',
@@ -370,6 +378,7 @@ export async function researchTopicAndBuildScript(params: {
   const parsed = JSON.parse(rawJson) as {
     topicDefinitionEn: string;
     topicDefinitionKn: string;
+    introExamples?: string[];
     overviewExplanationEn: string;
     overviewExplanationKn: string;
     overviewStudentReactionEn: string;
@@ -520,6 +529,7 @@ export async function researchTopicAndBuildScript(params: {
     subTopics: cleanSubTopics.map((s) => s.subTopic),
     topicDefinitionEn: (parsed.topicDefinitionEn || '').trim(),
     topicDefinitionKn: (parsed.topicDefinitionKn || '').trim(),
+    introExamples: (parsed.introExamples || []).map((ex) => ex.trim()).filter(Boolean).slice(0, 3),
     overviewExplanationEn: parsed.overviewExplanationEn.trim(),
     overviewExplanationKn: parsed.overviewExplanationKn.trim(),
     overviewStudentReactionEn: parsed.overviewStudentReactionEn.trim(),
