@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   FileText,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   Pause,
@@ -51,6 +52,7 @@ interface Props {
   adminAuthenticated: boolean;
   adminUsername: string | null;
   onAdminLogin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  onAdminGoogleUnlock?: () => Promise<{ ok: boolean; error?: string }>;
   onAdminLogout: () => Promise<void>;
   isAdminUser: boolean;
   userEmail: string | null;
@@ -73,6 +75,7 @@ export const AdminAndEnginesView: React.FC<Props> = ({
   adminAuthenticated,
   adminUsername,
   onAdminLogin,
+  onAdminGoogleUnlock,
   onAdminLogout,
   isAdminUser,
   userEmail,
@@ -98,6 +101,8 @@ export const AdminAndEnginesView: React.FC<Props> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [downloadingJobId, setDownloadingJobId] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState('');
 
   useEffect(() => {
     setDraftBrand(brandSettings);
@@ -225,6 +230,13 @@ export const AdminAndEnginesView: React.FC<Props> = ({
             </h3>
           </div>
 
+          {queueError && (
+            <div className="mx-5 mt-4 p-3 rounded-lg bg-red-50 border border-red-200 flex items-center gap-2 text-xs font-medium text-red-700">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{queueError}</span>
+            </div>
+          )}
+
           {jobs.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No render jobs queued yet. Click Create My Video or Generate Video to render an MP4.
@@ -294,16 +306,38 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                           Watch
                         </button>
                       )}
-                      {job.status === 'Completed' && job.mp4Url && (
+                      {job.status === 'Completed' && job.mp4Url ? (
                         <button
                           type="button"
-                          onClick={() => void downloadVideoMp4(job.mp4Url!, job.outputFileName)}
-                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[#F47B32] text-white rounded-lg hover:bg-[#e06922]"
+                          disabled={downloadingJobId === job.jobId}
+                          onClick={() => {
+                            setQueueError('');
+                            setDownloadingJobId(job.jobId);
+                            void downloadVideoMp4(job.mp4Url!, job.outputFileName)
+                              .catch((err) =>
+                                setQueueError(err instanceof Error ? err.message : 'Unable to download MP4 video.')
+                              )
+                              .finally(() => setDownloadingJobId(null));
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[#F47B32] text-white rounded-lg hover:bg-[#e06922] disabled:opacity-60"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          Download MP4
+                          {downloadingJobId === job.jobId ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          {downloadingJobId === job.jobId ? 'Downloading...' : 'Download MP4'}
                         </button>
-                      )}
+                      ) : job.status === 'Completed' && !job.jobId.startsWith('browser_job_') ? (
+                        <button
+                          type="button"
+                          onClick={() => onControlJob(job.jobId, 'retry')}
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold border border-[#25B9E6] text-[#071B4D] rounded-lg hover:bg-sky-50"
+                        >
+                          <RotateCw className="w-3.5 h-3.5 text-[#25B9E6]" />
+                          Re-render MP4
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 
@@ -427,6 +461,11 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {loginPassword.length > 0 && loginPassword !== loginPassword.trim() && (
+                <p className="mt-1.5 text-[11px] font-medium text-amber-700">
+                  Note: Your password has a leading or trailing space.
+                </p>
+              )}
             </div>
 
             <button
@@ -437,6 +476,36 @@ export const AdminAndEnginesView: React.FC<Props> = ({
               <KeyRound className="w-4 h-4 text-[#25B9E6]" />
               {loginBusy ? 'Verifying...' : 'Sign In to Admin Panel'}
             </button>
+
+            {onAdminGoogleUnlock && (
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <p className="text-[11px] text-slate-500 text-center">
+                  Or verify with your registered Google Admin account
+                </p>
+                <button
+                  type="button"
+                  disabled={loginBusy}
+                  onClick={async () => {
+                    setLoginError('');
+                    setLoginBusy(true);
+                    try {
+                      const res = await onAdminGoogleUnlock();
+                      if (!res.ok) {
+                        setLoginError(res.error || 'Unable to verify Google Admin account.');
+                      }
+                    } finally {
+                      setLoginBusy(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-[#071B4D] hover:bg-slate-100 disabled:opacity-60 transition-colors"
+                >
+                  <Shield className="w-4 h-4 text-[#25B9E6]" />
+                  {isAdminUser && userEmail
+                    ? `Unlock with Verified Admin (${userEmail})`
+                    : 'Unlock with Verified Google Admin'}
+                </button>
+              </div>
+            )}
           </div>
         </form>
       </div>
@@ -481,10 +550,10 @@ export const AdminAndEnginesView: React.FC<Props> = ({
             <BookCheck className="w-5 h-5 text-[#25B9E6] mt-0.5 shrink-0" />
             <div>
               <h3 className="font-display text-base font-bold text-[#071B4D]">
-                Stored Homework &amp; Question–Answer Bank ({homeworkPacks.length})
+                Stored Home Assignment &amp; Answer Bank ({homeworkPacks.length})
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Mixed Quiz (MCQ), Fill-in-the-Blanks, and Q&amp;A stored from every lesson video. Download as Word (.docx) or PDF for next-day homework completion &amp; revision.
+                20–40 fresh Mixed Quiz (MCQ), Fill-in-the-Blanks, and Q&amp;A stored from every lesson video (all different from video questions). Download as Word (.docx) or PDF.
               </p>
             </div>
           </div>
@@ -670,6 +739,30 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                           </p>
                         </div>
 
+                        {hw.researchSources && hw.researchSources.length > 0 && (
+                          <div className="p-3 rounded-lg bg-[#F5FAFD] border border-slate-200 space-y-1.5">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-[#071B4D]">
+                              Google / YouTube / Web Research Sources ({hw.researchSources.length})
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {hw.researchSources
+                                .filter((src) => /^https?:\/\//i.test(src.url))
+                                .map((src, sIdx) => (
+                                  <a
+                                    key={`${src.url}-${sIdx}`}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] font-medium text-[#071B4D] bg-white border border-[#25B9E6]/40 hover:border-[#25B9E6] rounded-md px-2 py-1 truncate max-w-xs"
+                                    title={src.url}
+                                  >
+                                    {src.title || src.url.replace(/^https?:\/\/(www\.)?/, '')}
+                                  </a>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
@@ -682,7 +775,7 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                           >
-                            Next-Day Homework Q&amp;A ({hw.items.length})
+                            Home Assignment Q&amp;A ({hw.items.length})
                           </button>
                           <button
                             type="button"

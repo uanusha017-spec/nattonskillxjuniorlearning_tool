@@ -121,7 +121,7 @@ interface Props {
   onDuplicateProject: (project: VideoProject) => void;
   onExportJson: (project: VideoProject) => void;
   onDeleteProject: (projectId: string) => void;
-  onPrepareMp4OnDevice: (project: VideoProject) => void;
+  onPrepareMp4OnDevice: (project: VideoProject) => Promise<RenderJobState | null | void> | void;
   onDownloadStudyPack: (project: VideoProject, format: 'pptx' | 'pdf') => void;
   onNotice: (msg: string) => void;
 }
@@ -145,6 +145,39 @@ export const VideoGallerySection: React.FC<Props> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [preparingId, setPreparingId] = useState<string | null>(null);
+
+  const handleDownloadOrRecoverMp4 = async (proj: VideoProject, job?: RenderJobState) => {
+    if (job?.status === 'Completed' && job.mp4Url) {
+      setDownloadingId(proj.id);
+      try {
+        await downloadVideoMp4(job.mp4Url, job.outputFileName);
+        return;
+      } catch (err) {
+        onNotice(
+          err instanceof Error
+            ? `${err.message} Re-preparing MP4 on this device...`
+            : 'Re-preparing MP4 on this device...'
+        );
+      } finally {
+        setDownloadingId(null);
+      }
+    }
+
+    setPreparingId(proj.id);
+    try {
+      const result = await onPrepareMp4OnDevice(proj);
+      if (result && typeof result === 'object' && result.status === 'Completed' && result.mp4Url) {
+        setDownloadingId(proj.id);
+        await downloadVideoMp4(result.mp4Url, result.outputFileName);
+      }
+    } catch (err) {
+      onNotice(err instanceof Error ? err.message : 'Unable to prepare MP4.');
+    } finally {
+      setPreparingId(null);
+      setDownloadingId(null);
+    }
+  };
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -328,23 +361,16 @@ export const VideoGallerySection: React.FC<Props> = ({
                       <>
                         <button
                           type="button"
-                          disabled={downloadingId === proj.id}
-                          onClick={() => {
-                            setDownloadingId(proj.id);
-                            void downloadVideoMp4(job.mp4Url!, job.outputFileName)
-                              .catch((err) =>
-                                onNotice(err instanceof Error ? err.message : 'Unable to download MP4.')
-                              )
-                              .finally(() => setDownloadingId(null));
-                          }}
+                          disabled={downloadingId === proj.id || preparingId === proj.id}
+                          onClick={() => void handleDownloadOrRecoverMp4(proj, job)}
                           className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                         >
-                          {downloadingId === proj.id ? (
+                          {downloadingId === proj.id || preparingId === proj.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Download className="w-3.5 h-3.5" />
                           )}
-                          MP4
+                          {preparingId === proj.id ? 'Preparing...' : 'MP4'}
                         </button>
                         <button
                           type="button"
@@ -388,12 +414,17 @@ export const VideoGallerySection: React.FC<Props> = ({
                     ) : !isRendering ? (
                       <button
                         type="button"
-                        onClick={() => onPrepareMp4OnDevice(proj)}
-                        className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-[#25B9E6] text-[#071B4D] hover:bg-[#F5FAFD] transition-colors whitespace-nowrap shrink-0"
-                        title="Prepare MP4 on this device"
+                        disabled={preparingId === proj.id || downloadingId === proj.id}
+                        onClick={() => void handleDownloadOrRecoverMp4(proj, job)}
+                        className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-[#25B9E6] text-[#071B4D] hover:bg-[#F5FAFD] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                        title="Prepare & Download MP4 on this device"
                       >
-                        <RefreshCw className="w-3.5 h-3.5 text-[#25B9E6]" />
-                        Save MP4
+                        {preparingId === proj.id || downloadingId === proj.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#25B9E6]" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5 text-[#25B9E6]" />
+                        )}
+                        {preparingId === proj.id ? 'Preparing MP4...' : 'Save MP4'}
                       </button>
                     ) : null}
                   </div>
@@ -491,19 +522,20 @@ export const VideoGallerySection: React.FC<Props> = ({
                         >
                           Edit
                         </button>
-                        {mp4Ready && job?.mp4Url && (
+                        {mp4Ready && job?.mp4Url ? (
                           <>
                             <button
                               type="button"
-                              onClick={() => {
-                                void downloadVideoMp4(job.mp4Url!, job.outputFileName).catch((err) =>
-                                  onNotice(err instanceof Error ? err.message : 'Unable to download MP4.')
-                                );
-                              }}
-                              className="p-1.5 rounded border border-slate-200 text-[#F47B32] hover:bg-orange-50"
+                              disabled={downloadingId === proj.id || preparingId === proj.id}
+                              onClick={() => void handleDownloadOrRecoverMp4(proj, job)}
+                              className="p-1.5 rounded border border-slate-200 text-[#F47B32] hover:bg-orange-50 disabled:opacity-60"
                               title="Download MP4"
                             >
-                              <Download className="w-3.5 h-3.5" />
+                              {downloadingId === proj.id || preparingId === proj.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
                             </button>
                             <button
                               type="button"
@@ -522,7 +554,17 @@ export const VideoGallerySection: React.FC<Props> = ({
                               PDF
                             </button>
                           </>
-                        )}
+                        ) : job?.status === 'Completed' || job?.status === 'Failed' || !job ? (
+                          <button
+                            type="button"
+                            disabled={preparingId === proj.id}
+                            onClick={() => void handleDownloadOrRecoverMp4(proj, job)}
+                            className="px-2 py-1.5 rounded border border-[#25B9E6] text-[#071B4D] font-semibold hover:bg-sky-50 disabled:opacity-60"
+                            title="Prepare & Download MP4"
+                          >
+                            {preparingId === proj.id ? 'Preparing...' : 'Save MP4'}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => onRenameProject(proj)}

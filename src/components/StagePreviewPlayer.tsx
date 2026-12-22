@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   Loader2,
@@ -53,6 +54,8 @@ interface Props {
   initialViewMode?: 'interactive' | 'mp4';
   activeSceneIndex: number;
   onSelectScene: (idx: number) => void;
+  onPrepareMp4?: () => Promise<RenderJobState | null | void> | void;
+  onNotice?: (msg: string) => void;
 }
 
 interface TurnAudioSegment {
@@ -214,6 +217,8 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   initialViewMode,
   activeSceneIndex,
   onSelectScene,
+  onPrepareMp4,
+  onNotice,
 }) => {
   const [viewMode, setViewMode] = useState<'interactive' | 'mp4'>(
     initialViewMode === 'mp4' && renderJob?.mp4Url ? 'mp4' : 'interactive'
@@ -225,6 +230,9 @@ export const StagePreviewPlayer: React.FC<Props> = ({
   const [audioReadyCount, setAudioReadyCount] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
+  const [isPreparingMp4, setIsPreparingMp4] = useState(false);
+  const [pendingAutoDownload, setPendingAutoDownload] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
 
   // Sequential Teacher -> Student entrance state
   const [teacherEntered, setTeacherEntered] = useState(false);
@@ -1076,6 +1084,74 @@ export const StagePreviewPlayer: React.FC<Props> = ({
 
   const allVoiceReady = audioReadyCount >= project.scenes.length && project.scenes.length > 0;
   const mp4Ready = renderJob?.status === 'Completed' && Boolean(renderJob.mp4Url);
+  const isRenderingMp4 = Boolean(
+    renderJob && renderJob.status !== 'Completed' && renderJob.status !== 'Failed'
+  );
+
+  useEffect(() => {
+    setDownloadError('');
+    setPendingAutoDownload(false);
+  }, [project.id]);
+
+  useEffect(() => {
+    if (!pendingAutoDownload || !mp4Ready || !renderJob?.mp4Url) return;
+    setPendingAutoDownload(false);
+    setIsDownloading(true);
+    setDownloadError('');
+    void downloadVideoMp4(renderJob.mp4Url, renderJob.outputFileName)
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Unable to download MP4 video.';
+        setDownloadError(msg);
+        onNotice?.(msg);
+      })
+      .finally(() => setIsDownloading(false));
+  }, [pendingAutoDownload, mp4Ready, renderJob?.mp4Url, renderJob?.outputFileName, onNotice]);
+
+  const handleDownloadOrPrepareMp4 = async () => {
+    setDownloadError('');
+    if (mp4Ready && renderJob?.mp4Url) {
+      setIsDownloading(true);
+      try {
+        await downloadVideoMp4(renderJob.mp4Url, renderJob.outputFileName);
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to download MP4.';
+        if (!onPrepareMp4) {
+          setDownloadError(msg);
+          onNotice?.(msg);
+          return;
+        }
+        // Recover automatically when an old blob or server MP4 expired
+      } finally {
+        setIsDownloading(false);
+      }
+    }
+
+    if (!onPrepareMp4) {
+      const msg = 'Click Render Complete MP4 first to generate your downloadable MP4 file.';
+      setDownloadError(msg);
+      onNotice?.(msg);
+      return;
+    }
+
+    setIsPreparingMp4(true);
+    try {
+      const result = await onPrepareMp4();
+      if (result && typeof result === 'object' && result.status === 'Completed' && result.mp4Url) {
+        setIsDownloading(true);
+        await downloadVideoMp4(result.mp4Url, result.outputFileName);
+      } else {
+        setPendingAutoDownload(true);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to prepare MP4 for download.';
+      setDownloadError(msg);
+      onNotice?.(msg);
+    } finally {
+      setIsPreparingMp4(false);
+      setIsDownloading(false);
+    }
+  };
 
   const chapterTimeline = useMemo(() => {
     let acc = 0;
@@ -1594,18 +1670,25 @@ export const StagePreviewPlayer: React.FC<Props> = ({
           </button>
         </div>
 
-        {mp4Ready && renderJob?.mp4Url && (
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {mp4Ready && renderJob?.mp4Url && (
             <button
               type="button"
               disabled={isSharing}
               onClick={() => {
+                setDownloadError('');
                 setIsSharing(true);
                 void shareVideoMp4(
                   renderJob.mp4Url!,
                   renderJob.outputFileName,
                   project.name
-                ).finally(() => setIsSharing(false));
+                )
+                  .catch((err) => {
+                    const msg = err instanceof Error ? err.message : 'Unable to share MP4 video.';
+                    setDownloadError(msg);
+                    onNotice?.(msg);
+                  })
+                  .finally(() => setIsSharing(false));
               }}
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
@@ -1616,29 +1699,37 @@ export const StagePreviewPlayer: React.FC<Props> = ({
               )}
               {isSharing ? 'Preparing Share...' : 'Share Video'}
             </button>
-            <button
-              type="button"
-              disabled={isDownloading}
-              onClick={() => {
-                setIsDownloading(true);
-                void downloadVideoMp4(renderJob.mp4Url!, renderJob.outputFileName).finally(() =>
-                  setIsDownloading(false)
-                );
-              }}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-            >
-              {isDownloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              {isDownloading
-                ? 'Downloading MP4...'
-                : `Download MP4 (${renderJob.fileSizeBytes ? `${Math.round(renderJob.fileSizeBytes / 1024)} KB` : 'Ready'})`}
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            disabled={isDownloading || isPreparingMp4 || (isRenderingMp4 && !mp4Ready)}
+            onClick={() => void handleDownloadOrPrepareMp4()}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 text-xs font-semibold rounded-lg bg-[#F47B32] text-white hover:bg-[#e06922] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          >
+            {isDownloading || isPreparingMp4 || isRenderingMp4 ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {isDownloading
+              ? 'Downloading MP4...'
+              : isPreparingMp4
+                ? 'Preparing MP4...'
+                : isRenderingMp4
+                  ? `Rendering MP4 (${renderJob?.progress ?? 0}%)...`
+                  : mp4Ready && renderJob?.mp4Url
+                    ? `Download MP4 (${renderJob.fileSizeBytes ? `${Math.round(renderJob.fileSizeBytes / 1024)} KB` : 'Ready'})`
+                    : 'Prepare & Download MP4'}
+          </button>
+        </div>
       </div>
+
+      {downloadError && (
+        <div className="px-4 py-2.5 bg-red-50 border-t border-red-200 flex items-center gap-2 text-xs font-medium text-red-700">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{downloadError}</span>
+        </div>
+      )}
 
       {/* YouTube-Style Channel Header + Interactive Chapter Playlist Strip */}
       <div className="px-3 sm:px-4 py-3 bg-white border-t border-slate-100 space-y-2.5">

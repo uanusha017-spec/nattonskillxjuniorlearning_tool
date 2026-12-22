@@ -184,6 +184,50 @@ export interface StudyVocabularyItem {
   meaning: string;
 }
 
+export interface ResearchSourceCitation {
+  url: string;
+  title?: string;
+}
+
+export interface ResearchedCheckItem {
+  type: 'mcq' | 'fill_blank';
+  question: string;
+  options?: string[];
+  answer: string;
+  explanation: string;
+}
+
+export interface ResearchedSubTopicLesson {
+  subTopic: string;
+  keyword: string;
+  teacherExplanationEn: string;
+  teacherExplanationKn: string;
+  studentResponseEn: string;
+  studentResponseKn: string;
+  realWorldExampleEn: string;
+  realWorldExampleKn: string;
+  inVideoCheck: ResearchedCheckItem;
+}
+
+export interface GroundedResearchPayload {
+  mainTopic: string;
+  subTopics: string[];
+  overviewExplanationEn: string;
+  overviewExplanationKn: string;
+  overviewStudentReactionEn: string;
+  overviewStudentReactionKn: string;
+  introWarmupChecks: ResearchedCheckItem[];
+  subTopicLessons: ResearchedSubTopicLesson[];
+  lessonSummary: string;
+  vocabulary: StudyVocabularyItem[];
+  funFact: string;
+  activity: string;
+  homeAssignmentItems: HomeworkQuestionItem[];
+  studyPracticeItems: HomeworkQuestionItem[];
+  sources: ResearchSourceCitation[];
+  researchedAt: string;
+}
+
 export interface HomeworkPack {
   id: string;
   projectId: string;
@@ -203,6 +247,7 @@ export interface HomeworkPack {
   studyFunFact?: string;
   studyActivity?: string;
   studyPracticeItems?: HomeworkQuestionItem[];
+  researchSources?: ResearchSourceCitation[];
   completedForNextDay: boolean;
   createdAt: string;
   updatedAt: string;
@@ -217,6 +262,7 @@ export interface VideoProject {
   previousTopic?: string;
   lessonSummary?: string;
   homeworkId?: string;
+  researchSources?: ResearchSourceCitation[];
   ageGroup: AgeGroup;
   language: VideoLanguage;
   durationSec: number;

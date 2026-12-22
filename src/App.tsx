@@ -111,6 +111,7 @@ import type {
   BrandSettings,
   CharacterProfile,
   CourseSeries,
+  GroundedResearchPayload,
   HardwareCapabilities,
   HomeworkPack,
   RenderJobState,
@@ -180,6 +181,7 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [adminToken, setAdminToken] = useState<string>('');
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [adminGoogleUnlocked, setAdminGoogleUnlocked] = useState<boolean>(false);
 
   // Studio Domain State
   const [characters, setCharacters] = useState<CharacterProfile[]>(DEFAULT_CHARACTERS);
@@ -210,6 +212,7 @@ export default function App() {
   const [subTopicsText, setSubTopicsText] = useState(
     'How AI Learns from Examples, Pattern Recognition Around Us, Safe AI Habits'
   );
+  const [referenceUrlsText, setReferenceUrlsText] = useState('');
   const [previousProjectId, setPreviousProjectId] = useState<string>('');
   const [autoMatchMascots, setAutoMatchMascots] = useState<boolean>(true);
   const [projectName, setProjectName] = useState('What is Artificial Intelligence');
@@ -286,16 +289,27 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        return {
+          ok: false,
+          error: `Admin login service is unavailable on this host (HTTP ${res.status}). Wait a moment if the server is restarting, or use Verified Google Admin below.`,
+        };
+      }
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         username?: string;
         error?: string;
       };
       if (!res.ok || !data.token) {
-        return { ok: false, error: data.error || 'Invalid username or password.' };
+        return {
+          ok: false,
+          error: data.error || `Admin login failed (HTTP ${res.status}).`,
+        };
       }
       setAdminToken(data.token);
       setAdminUsername(data.username || username.trim());
+      setAdminGoogleUnlocked(false);
       setStudioMessage('Signed in to Admin Panel.');
       return { ok: true };
     } catch {
@@ -303,10 +317,41 @@ export default function App() {
     }
   };
 
+  const handleAdminGoogleUnlock = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      let current = user;
+      if (!current) {
+        current = await signInWithGoogle();
+      }
+      if (!current) {
+        return { ok: false, error: 'Redirecting to Google Sign-In...' };
+      }
+      const matchesAdmin = Boolean(
+        current.emailVerified &&
+          current.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+      );
+      if (!matchesAdmin) {
+        return {
+          ok: false,
+          error: `Signed in as ${current.email || 'unknown user'}. Please sign in with ${BOOTSTRAP_ADMIN_EMAIL} to unlock Admin Panel.`,
+        };
+      }
+      setAdminGoogleUnlocked(true);
+      setStudioMessage('Unlocked Admin Panel via verified Google Admin account.');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to verify Google Admin account.',
+      };
+    }
+  };
+
   const handleAdminLogout = async (): Promise<void> => {
     const currentToken = adminToken;
     setAdminToken('');
     setAdminUsername(null);
+    setAdminGoogleUnlocked(false);
     if (currentToken) {
       await fetch('/api/admin/logout', {
         method: 'POST',
@@ -424,9 +469,9 @@ export default function App() {
     }
   };
 
-  const hydrateProjectMp4OnThisDevice = async (proj: VideoProject): Promise<void> => {
+  const hydrateProjectMp4OnThisDevice = async (proj: VideoProject): Promise<RenderJobState | null> => {
     if (!proj || proj.scenes.length === 0 || hydratingProjectsRef.current.has(proj.id)) {
-      return;
+      return null;
     }
     hydratingProjectsRef.current.add(proj.id);
     const char = characters.find((c) => c.id === proj.characterId) || DEFAULT_CHARACTERS[0];
@@ -434,49 +479,53 @@ export default function App() {
       ? characters.find((c) => c.id === proj.secondaryCharacterId) || DEFAULT_CHARACTERS[1]
       : undefined;
 
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      void startBrowserRenderJob({
-        project: proj,
-        character: char,
-        secondaryCharacter: secChar,
-        brandSettings,
-        onUpdate: (updatedState) => {
-          setJobs((prev) =>
-            prev.some((j) => j.projectId === updatedState.projectId)
-              ? prev.map((j) => (j.projectId === updatedState.projectId ? updatedState : j))
-              : [updatedState, ...prev]
-          );
-          if (updatedState.status === 'Completed' || updatedState.status === 'Failed') {
-            setProjects((prev) =>
-              prev.map((item) => {
-                if (item.id !== proj.id) return item;
-                const nextItem: VideoProject = {
-                  ...item,
-                  status: updatedState.status,
-                  renderJobId: updatedState.jobId,
-                  qualityReport: updatedState.qualityReport || item.qualityReport,
-                };
-                void savePermanentProject(nextItem);
-                if (updatedState.status === 'Completed') {
-                  ensureHomeworkForCompletedProject(nextItem);
-                }
-                return nextItem;
-              })
+    try {
+      return await new Promise<RenderJobState | null>((resolve) => {
+        let settled = false;
+        void startBrowserRenderJob({
+          project: proj,
+          character: char,
+          secondaryCharacter: secChar,
+          brandSettings,
+          onUpdate: (updatedState) => {
+            setJobs((prev) =>
+              prev.some((j) => j.projectId === updatedState.projectId)
+                ? prev.map((j) => (j.projectId === updatedState.projectId ? updatedState : j))
+                : [updatedState, ...prev]
             );
-            if (!settled) {
-              settled = true;
-              resolve();
+            if (updatedState.status === 'Completed' || updatedState.status === 'Failed') {
+              setProjects((prev) =>
+                prev.map((item) => {
+                  if (item.id !== proj.id) return item;
+                  const nextItem: VideoProject = {
+                    ...item,
+                    status: updatedState.status,
+                    renderJobId: updatedState.jobId,
+                    qualityReport: updatedState.qualityReport || item.qualityReport,
+                  };
+                  void savePermanentProject(nextItem);
+                  if (updatedState.status === 'Completed') {
+                    ensureHomeworkForCompletedProject(nextItem);
+                  }
+                  return nextItem;
+                })
+              );
+              if (!settled) {
+                settled = true;
+                resolve(updatedState);
+              }
             }
+          },
+        }).catch(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
           }
-        },
-      }).catch(() => {
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+        });
       });
-    });
+    } finally {
+      hydratingProjectsRef.current.delete(proj.id);
+    }
   };
 
   // Load permanent saved projects/videos + server cross-device manifest + starter demo if empty
@@ -523,7 +572,18 @@ export default function App() {
         let serverJobs: RenderJobState[] = [];
         if (jobsRes?.ok) {
           const data = (await jobsRes.json()) as { jobs: RenderJobState[] };
-          serverJobs = (data.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
+          const rawJobs = (data.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
+          serverJobs = await Promise.all(
+            rawJobs.map(async (sj) => {
+              if (sj.status === 'Completed' && sj.mp4Url && sj.mp4Url.startsWith('/api/jobs/')) {
+                const head = await fetch(sj.mp4Url, { method: 'HEAD' }).catch(() => null);
+                if (!head?.ok) {
+                  return { ...sj, mp4Url: undefined };
+                }
+              }
+              return sj;
+            })
+          );
         }
 
         let serverProjectsList: VideoProject[] = [];
@@ -534,14 +594,14 @@ export default function App() {
           );
         }
 
-        // Merge saved permanent IndexedDB video jobs with live server jobs (preferring valid mp4Url)
+        // Merge saved permanent IndexedDB video jobs with live server jobs (preferring verified reachable mp4Url)
         const jobMap = new Map<string, RenderJobState>();
         for (const sj of savedVideoJobs) {
           jobMap.set(sj.projectId, sj);
         }
         for (const srv of serverJobs) {
           const existing = jobMap.get(srv.projectId);
-          if (!existing || srv.status === 'Completed' || !existing.mp4Url) {
+          if (!existing || (srv.status === 'Completed' && Boolean(srv.mp4Url)) || !existing.mp4Url) {
             jobMap.set(srv.projectId, srv);
           }
         }
@@ -911,7 +971,18 @@ export default function App() {
 
         if (srvJobsRes?.ok) {
           const jd = (await srvJobsRes.json()) as { jobs?: RenderJobState[] };
-          const list = (jd.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
+          const rawList = (jd.jobs || []).filter((j) => !isProjectDeleted(j.projectId));
+          const list = await Promise.all(
+            rawList.map(async (sj) => {
+              if (sj.status === 'Completed' && sj.mp4Url && sj.mp4Url.startsWith('/api/jobs/')) {
+                const head = await fetch(sj.mp4Url, { method: 'HEAD' }).catch(() => null);
+                if (!head?.ok) {
+                  return { ...sj, mp4Url: undefined };
+                }
+              }
+              return sj;
+            })
+          );
           if (list.length > 0) {
             setJobs((prev) => {
               const map = new Map<string, RenderJobState>();
@@ -919,7 +990,11 @@ export default function App() {
               let changed = false;
               for (const sj of list) {
                 const ex = map.get(sj.projectId);
-                if (!ex || (sj.updatedAt || '') > (ex.updatedAt || '') || (!ex.mp4Url && sj.mp4Url)) {
+                if (
+                  !ex ||
+                  (sj.mp4Url && (sj.updatedAt || '') > (ex.updatedAt || '')) ||
+                  (!ex.mp4Url && sj.mp4Url)
+                ) {
                   map.set(sj.projectId, sj);
                   changed = true;
                 }
@@ -1219,6 +1294,7 @@ export default function App() {
     pName: string;
     pTopic: string;
     pSubTopics?: string[];
+    pReferenceUrls?: string[];
     pPreviousProjectId?: string;
     pPreviousLesson?: PreviousLessonContext;
     pAge: AgeGroup;
@@ -1251,6 +1327,14 @@ export default function App() {
         ? params.pSubTopics
         : params.sourceSections?.map((s) => s.heading.trim()).filter(Boolean) || [];
 
+    const parsedReferenceUrls = (
+      params.pReferenceUrls ||
+      referenceUrlsText
+        .split(/[\n,\s]+/)
+        .map((u) => u.trim())
+        .filter((u) => /^https?:\/\//i.test(u))
+    ).slice(0, 6);
+
     const linkedPrevProj = params.pPreviousProjectId
       ? projects.find((p) => p.id === params.pPreviousProjectId)
       : undefined;
@@ -1266,56 +1350,113 @@ export default function App() {
         : undefined);
 
     setIsGenerating(true);
-    setStudioMessage('');
+    setStudioMessage('Researching Google, YouTube & Web sources and writing your Classroom Script + Home Assignment...');
 
     try {
       let scriptData: { scenes: SceneItem[]; outputFileName: string } | null = null;
-      const scriptRes = await fetch('/api/scripts/generate', {
+      let researchedData: GroundedResearchPayload | undefined;
+
+      const researchPayload = {
+        topic: params.pTopic,
+        subTopics: effectiveSubs,
+        previousLesson,
+        projectName: params.pName,
+        ageGroup: params.pAge,
+        language: params.pLang,
+        durationSec: params.pDur,
+        aspectRatio: params.pRatio,
+        character: char,
+        secondaryCharacter: secChar,
+        twoWayDialogueEnabled: twoWay,
+        templateId: params.pTemplateId,
+        episodeNumber: params.episodeNumber,
+        sourceTitle: params.sourceTitle,
+        sourceSections: params.sourceSections,
+        referenceUrls: parsedReferenceUrls,
+      };
+
+      const researchRes = await fetch('/api/curriculum/research-and-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic: params.pTopic,
-          subTopics: effectiveSubs,
-          previousLesson,
-          projectName: params.pName,
-          ageGroup: params.pAge,
-          language: params.pLang,
-          durationSec: params.pDur,
-          aspectRatio: params.pRatio,
-          character: char,
-          secondaryCharacter: secChar,
-          twoWayDialogueEnabled: twoWay,
-          templateId: params.pTemplateId,
-          episodeNumber: params.episodeNumber,
-          sourceTitle: params.sourceTitle,
-          sourceSections: params.sourceSections,
-        }),
+        body: JSON.stringify(researchPayload),
       }).catch(() => null);
 
-      if (scriptRes?.ok) {
-        scriptData = (await scriptRes.json()) as {
-          scenes: SceneItem[];
-          outputFileName: string;
-        };
-      } else {
-        scriptData = {
-          scenes: generateScenePlan({
-            topic: params.pTopic,
-            subTopics: effectiveSubs,
-            previousLesson,
-            ageGroup: params.pAge,
-            language: params.pLang,
-            durationSec: params.pDur,
-            aspectRatio: params.pRatio,
-            character: char,
-            secondaryCharacter: secChar,
-            twoWayDialogueEnabled: twoWay,
-            templateId: params.pTemplateId,
-            sourceTitle: params.sourceTitle,
-            sourceSections: params.sourceSections,
-          }),
-          outputFileName: buildOutputFileName(params.pName || params.pTopic, params.episodeNumber),
-        };
+      let researchNotice = '';
+      if (researchRes) {
+        const isJson = researchRes.headers.get('content-type')?.includes('application/json');
+        if (researchRes.ok && isJson) {
+          const payload = (await researchRes.json()) as {
+            researched: GroundedResearchPayload;
+            scenes: SceneItem[];
+            outputFileName: string;
+          };
+          researchedData = payload.researched;
+          scriptData = {
+            scenes: payload.scenes,
+            outputFileName: payload.outputFileName,
+          };
+        } else if (isJson && researchRes.status !== 404) {
+          const errBody = (await researchRes.json().catch(() => ({}))) as { error?: string };
+          researchNotice = errBody.error
+            ? `Live Google Search quota/API notice (${errBody.error.slice(0, 90)}) — switched to live Wikipedia & Web curriculum fetch.`
+            : 'Switched to live Wikipedia & Web curriculum fetch.';
+          setStudioMessage(researchNotice);
+        }
+      }
+
+      if (!scriptData) {
+        const webRes = await fetch('/api/curriculum/web-lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(researchPayload),
+        }).catch(() => null);
+
+        if (webRes?.ok && webRes.headers.get('content-type')?.includes('application/json')) {
+          const payload = (await webRes.json()) as {
+            researched: GroundedResearchPayload;
+            scenes: SceneItem[];
+            outputFileName: string;
+          };
+          researchedData = payload.researched;
+          scriptData = {
+            scenes: payload.scenes,
+            outputFileName: payload.outputFileName,
+          };
+        }
+      }
+
+      if (!scriptData) {
+        const scriptRes = await fetch('/api/scripts/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(researchPayload),
+        }).catch(() => null);
+
+        if (scriptRes?.ok && scriptRes.headers.get('content-type')?.includes('application/json')) {
+          scriptData = (await scriptRes.json()) as {
+            scenes: SceneItem[];
+            outputFileName: string;
+          };
+        } else {
+          scriptData = {
+            scenes: generateScenePlan({
+              topic: params.pTopic,
+              subTopics: effectiveSubs,
+              previousLesson,
+              ageGroup: params.pAge,
+              language: params.pLang,
+              durationSec: params.pDur,
+              aspectRatio: params.pRatio,
+              character: char,
+              secondaryCharacter: secChar,
+              twoWayDialogueEnabled: twoWay,
+              templateId: params.pTemplateId,
+              sourceTitle: params.sourceTitle,
+              sourceSections: params.sourceSections,
+            }),
+            outputFileName: buildOutputFileName(params.pName || params.pTopic, params.episodeNumber),
+          };
+        }
       }
 
       const now = new Date().toISOString();
@@ -1331,6 +1472,8 @@ export default function App() {
         studentName: secChar?.name.split('(')[0].trim() || 'Anaya',
         ageGroup: params.pAge,
         language: params.pLang,
+        researchedData,
+        scenes: scriptData.scenes,
       });
 
       setHomeworkPacks((prev) => [hwPack, ...prev.filter((h) => h.id !== hwPack.id)]);
@@ -1349,6 +1492,7 @@ export default function App() {
         ...(previousLesson?.topic ? { previousTopic: previousLesson.topic } : {}),
         lessonSummary: hwPack.lessonSummary,
         homeworkId: hwPack.id,
+        ...(researchedData?.sources?.length ? { researchSources: researchedData.sources } : {}),
         ageGroup: params.pAge,
         language: params.pLang,
         durationSec: params.pDur,
@@ -1400,7 +1544,7 @@ export default function App() {
         setActiveTab('timeline');
       }
       setStudioMessage(
-        `Video "${newProject.name}" created with ${newProject.scenes.length} classroom scenes + mixed Homework & Answers stored in Admin Panel!`
+        `Video "${newProject.name}" created with ${newProject.scenes.length} classroom scenes + ${hwPack.items.length} unique Home Assignment Q&As saved in Admin Panel!`
       );
       return newProject;
     } catch (err) {
@@ -1476,11 +1620,16 @@ export default function App() {
     unlockStudioAudioContext();
     const cleanTopic = topic.trim() || parsedDoc?.title || 'What is Artificial Intelligence?';
     const subs = parseSubTopicsInput(subTopicsText);
+    const refUrls = referenceUrlsText
+      .split(/[\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u));
     const customSections = parseOutlineTextToSections(manualOutlineText, cleanTopic) || parsedDoc?.sections;
     await buildAndRenderProject({
       pName: projectName.trim() || cleanTopic,
       pTopic: cleanTopic,
       pSubTopics: subs,
+      pReferenceUrls: refUrls,
       pPreviousProjectId: previousProjectId || undefined,
       pAge: ageGroup,
       pLang: language,
@@ -1506,16 +1655,21 @@ export default function App() {
     const subs =
       activeDoc?.sections.map((s) => s.heading.trim()).filter(Boolean) ||
       parseSubTopicsInput(subTopicsText);
+    const refUrls = referenceUrlsText
+      .split(/[\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u));
     const matched = selectTeacherStudentMascotPair(cleanTopic, subs, ageGroup);
     const chosenChar = characters.find((c) => c.id === matched.primaryId) || characters[0];
     const coChar = characters.find((c) => c.id === matched.secondaryId) || characters[1];
     const autoSections =
       activeDoc?.sections || parseOutlineTextToSections(manualOutlineText, cleanTopic);
-    const autoDur = Math.max(45, Math.min(180, subs.length * 16 + 24));
+    const autoDur = Math.max(60, Math.min(240, subs.length * 16 + 32));
     await buildAndRenderProject({
       pName: cleanTopic,
       pTopic: cleanTopic,
       pSubTopics: subs,
+      pReferenceUrls: refUrls,
       pPreviousProjectId: previousProjectId || undefined,
       pAge: ageGroup || '7-9',
       pLang: language || 'English',
@@ -1569,8 +1723,8 @@ export default function App() {
     }
   };
 
-  const handleRenderActiveProject = async () => {
-    if (!activeProject) return;
+  const handleRenderActiveProject = async (): Promise<RenderJobState | null> => {
+    if (!activeProject) return null;
     unlockStudioAudioContext();
     const char = characters.find((c) => c.id === activeProject.characterId) || characters[0];
     const secChar = activeProject.twoWayDialogueEnabled
@@ -1583,8 +1737,10 @@ export default function App() {
         throw new Error('Failed to start MP4 render.');
       }
       setStudioMessage(`Rendering "${activeProject.name}" into MP4...`);
+      return job;
     } catch (err) {
       setStudioMessage(err instanceof Error ? err.message : 'Render error.');
+      return null;
     }
   };
 
@@ -2212,7 +2368,7 @@ export default function App() {
                 onDeleteProject={handleDeleteProject}
                 onPrepareMp4OnDevice={(proj) => {
                   unlockStudioAudioContext();
-                  void hydrateProjectMp4OnThisDevice(proj);
+                  return hydrateProjectMp4OnThisDevice(proj);
                 }}
                 onDownloadStudyPack={(proj, format) => {
                   void handleDownloadStudyPack(proj, format);
@@ -2344,13 +2500,26 @@ export default function App() {
 
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-[#071B4D] mb-1">
-                        Sub-Topics of This Chapter (Comma or New-Line Separated — Auto-Builds Concepts, In-Between Quiz/Blanks &amp; Next-Day Homework)
+                        Sub-Topics of This Chapter (Comma or New-Line Separated — Explained Step-by-Step + 1–2 Intro Checks, 2–3 In-Between Quizzes &amp; 20–40 Home Assignment Q&amp;A)
                       </label>
                       <textarea
                         rows={2}
                         value={subTopicsText}
                         onChange={(e) => setSubTopicsText(e.target.value)}
                         placeholder="e.g. Chlorophyll & Sunlight, Water & Carbon Dioxide, Sugar & Oxygen Output"
+                        className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#071B4D] mb-1">
+                        Google / YouTube / Web Reference URLs (Optional — Studio auto-searches Google + reads your links for script facts)
+                      </label>
+                      <input
+                        type="text"
+                        value={referenceUrlsText}
+                        onChange={(e) => setReferenceUrlsText(e.target.value)}
+                        placeholder="e.g. https://www.youtube.com/watch?v=..., https://en.wikipedia.org/wiki/..."
                         className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#25B9E6]"
                       />
                     </div>
@@ -2792,7 +2961,7 @@ export default function App() {
               onUpdateScene={handleUpdateScene}
               onReorderScenes={handleReorderScenes}
               onRegenerateSingleScene={(idx) => void handleRegenerateSingleScene(idx)}
-              onRenderFullVideo={() => void handleRenderActiveProject()}
+              onRenderFullVideo={() => handleRenderActiveProject()}
               onOpenHomeworkBank={() => setActiveTab('admin')}
               isRegeneratingScene={isRegeneratingScene}
             />
@@ -2816,9 +2985,10 @@ export default function App() {
               providers={providers}
               brandSettings={brandSettings}
               homeworkPacks={homeworkPacks}
-              adminAuthenticated={Boolean(adminToken)}
+              adminAuthenticated={Boolean(adminToken) || (adminGoogleUnlocked && isAdminUser)}
               adminUsername={adminUsername}
               onAdminLogin={handleAdminLogin}
+              onAdminGoogleUnlock={handleAdminGoogleUnlock}
               onAdminLogout={handleAdminLogout}
               isAdminUser={isAdminUser}
               userEmail={user?.email || null}
@@ -2889,7 +3059,7 @@ export default function App() {
             }}
             onPrepareMp4={() => {
               unlockStudioAudioContext();
-              void hydrateProjectMp4OnThisDevice(watchProject);
+              return hydrateProjectMp4OnThisDevice(watchProject);
             }}
             onDownloadStudyPack={(format) => {
               void handleDownloadStudyPack(watchProject, format);

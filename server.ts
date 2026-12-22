@@ -1,18 +1,28 @@
+import 'dotenv/config';
 import express from 'express';
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { createServer as createViteServer } from 'vite';
 import {
   DEFAULT_BRAND_SETTINGS,
   DEFAULT_CHARACTERS,
   DEFAULT_PROVIDERS,
 } from './src/data/studioDefaults.ts';
-import type { HomeworkPack, SceneItem, VideoProject } from './src/types/studio.ts';
+import type { GroundedResearchPayload, HomeworkPack, SceneItem, VideoProject } from './src/types/studio.ts';
 import {
   buildOutputFileName,
   generateInteractiveCharacterReply,
   generateScenePlan,
 } from './server/promptEngine.ts';
+import {
+  researchTopicAndBuildScript,
+  sanitizeReferenceUrls,
+} from './server/aiCurriculumEngine.ts';
+import { fetchWebGroundedResearch } from './server/webCurriculumFetcher.ts';
 import { synthesizeHumanNarration, synthesizeTwoWayDialogue } from './server/voiceEngine.ts';
 import {
   clearLoginFailures,
@@ -43,8 +53,9 @@ import {
   updateJobCoverThumbnail,
 } from './server/videoPipeline.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
 // Neural Human Speech + Phoneme Viseme Timeline Endpoint
@@ -236,6 +247,15 @@ app.post('/api/scripts/generate', (req, res) => {
           }
         : undefined;
 
+    const researchedData =
+      body.researchedData && typeof body.researchedData === 'object'
+        ? (body.researchedData as GroundedResearchPayload)
+        : undefined;
+    const homeworkQuestionCount =
+      typeof body.homeworkQuestionCount === 'number' && Number.isFinite(body.homeworkQuestionCount)
+        ? Math.min(40, Math.max(20, Math.round(body.homeworkQuestionCount)))
+        : undefined;
+
     const scenes = generateScenePlan({
       topic,
       subTopics,
@@ -250,6 +270,8 @@ app.post('/api/scripts/generate', (req, res) => {
       templateId,
       sourceTitle,
       sourceSections,
+      researchedData,
+      homeworkQuestionCount,
     });
 
     res.json({
@@ -264,6 +286,234 @@ app.post('/api/scripts/generate', (req, res) => {
     });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid script parameters.' });
+  }
+});
+
+// Live Google Search + YouTube/Web URL Context Research & Script Generation
+app.post('/api/curriculum/research-and-script', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 300) : '';
+    if (!topic) {
+      res.status(400).json({ error: 'Main Topic is required before researching web sources.' });
+      return;
+    }
+
+    const ageGroup = body.ageGroup || '7-9';
+    const language = body.language || 'English';
+    const durationSec = Math.min(1800, Math.max(15, Number(body.durationSec) || 75));
+    const aspectRatio = body.aspectRatio || '16:9';
+    const templateId = typeof body.templateId === 'string' ? body.templateId : 'tpl-what-is-ai';
+    const character =
+      body.character ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.characterId) ||
+      DEFAULT_CHARACTERS[0];
+    const secondaryCharacter =
+      body.secondaryCharacter ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.secondaryCharacterId) ||
+      DEFAULT_CHARACTERS.find((c) => c.id !== character.id) ||
+      DEFAULT_CHARACTERS[1];
+    const twoWayDialogueEnabled = body.twoWayDialogueEnabled !== false;
+    const sourceTitle = typeof body.sourceTitle === 'string' ? body.sourceTitle.slice(0, 120) : undefined;
+    const sourceSections = Array.isArray(body.sourceSections)
+      ? body.sourceSections
+          .filter((s: unknown): s is { heading: string; content: string } => {
+            if (!s || typeof s !== 'object') return false;
+            const rec = s as Record<string, unknown>;
+            return typeof rec.heading === 'string' && typeof rec.content === 'string';
+          })
+          .slice(0, 20)
+      : undefined;
+
+    const subTopics = Array.isArray(body.subTopics)
+      ? body.subTopics
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s: string) => s.trim().slice(0, 140))
+          .slice(0, 12)
+      : [];
+
+    const previousLesson =
+      body.previousLesson &&
+      typeof body.previousLesson === 'object' &&
+      typeof (body.previousLesson as Record<string, unknown>).topic === 'string' &&
+      ((body.previousLesson as Record<string, unknown>).topic as string).trim().length > 0
+        ? {
+            id:
+              typeof (body.previousLesson as Record<string, unknown>).id === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).id as string).slice(0, 80)
+                : undefined,
+            topic: ((body.previousLesson as Record<string, unknown>).topic as string).trim().slice(0, 200),
+            subTopics: Array.isArray((body.previousLesson as Record<string, unknown>).subTopics)
+              ? ((body.previousLesson as Record<string, unknown>).subTopics as unknown[])
+                  .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                  .map((x) => x.trim().slice(0, 120))
+                  .slice(0, 8)
+              : undefined,
+            lessonSummary:
+              typeof (body.previousLesson as Record<string, unknown>).lessonSummary === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).lessonSummary as string).trim().slice(0, 500)
+                : undefined,
+          }
+        : undefined;
+
+    const referenceUrls = sanitizeReferenceUrls(body.referenceUrls);
+    const sourceText = sourceSections
+      ?.map((s: { heading: string; content: string }) => `${s.heading}: ${s.content}`)
+      .join('\n');
+
+    const researched = await researchTopicAndBuildScript({
+      mainTopic: topic,
+      subTopics,
+      ageGroup,
+      language,
+      teacherName: character.name.split('(')[0].trim(),
+      studentName: secondaryCharacter.name.split('(')[0].trim(),
+      referenceUrls,
+      sourceText,
+    });
+
+    const hwCount = Math.min(40, Math.max(20, researched.homeAssignmentItems.length || 26));
+    const scenes = generateScenePlan({
+      topic,
+      subTopics: subTopics.length > 0 ? subTopics : researched.subTopics,
+      previousLesson,
+      ageGroup,
+      language,
+      durationSec,
+      aspectRatio,
+      character,
+      secondaryCharacter,
+      twoWayDialogueEnabled,
+      templateId,
+      sourceTitle,
+      sourceSections,
+      researchedData: researched,
+      homeworkQuestionCount: hwCount,
+    });
+
+    res.json({
+      researched,
+      scenes,
+      outputFileName: buildOutputFileName(body.projectName || topic, body.episodeNumber),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to research topic sources right now.';
+    const status = message.includes('GEMINI_API_KEY') ? 503 : 502;
+    res.status(status).json({ error: message });
+  }
+});
+
+// Live Open Web / Wikipedia / YouTube oEmbed Curriculum Fetch (Zero-Quota Fallback & Direct Lookup)
+app.post('/api/curriculum/web-lookup', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 300) : '';
+    if (!topic) {
+      res.status(400).json({ error: 'Main Topic is required.' });
+      return;
+    }
+
+    const ageGroup = body.ageGroup || '7-9';
+    const language = body.language || 'English';
+    const durationSec = Math.min(1800, Math.max(15, Number(body.durationSec) || 75));
+    const aspectRatio = body.aspectRatio || '16:9';
+    const templateId = typeof body.templateId === 'string' ? body.templateId : 'tpl-what-is-ai';
+    const character =
+      body.character ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.characterId) ||
+      DEFAULT_CHARACTERS[0];
+    const secondaryCharacter =
+      body.secondaryCharacter ||
+      DEFAULT_CHARACTERS.find((c) => c.id === body.secondaryCharacterId) ||
+      DEFAULT_CHARACTERS.find((c) => c.id !== character.id) ||
+      DEFAULT_CHARACTERS[1];
+    const twoWayDialogueEnabled = body.twoWayDialogueEnabled !== false;
+    const sourceTitle = typeof body.sourceTitle === 'string' ? body.sourceTitle.slice(0, 120) : undefined;
+    const sourceSections = Array.isArray(body.sourceSections)
+      ? body.sourceSections
+          .filter((s: unknown): s is { heading: string; content: string } => {
+            if (!s || typeof s !== 'object') return false;
+            const rec = s as Record<string, unknown>;
+            return typeof rec.heading === 'string' && typeof rec.content === 'string';
+          })
+          .slice(0, 20)
+      : undefined;
+
+    const subTopics = Array.isArray(body.subTopics)
+      ? body.subTopics
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s: string) => s.trim().slice(0, 140))
+          .slice(0, 12)
+      : [];
+
+    const previousLesson =
+      body.previousLesson &&
+      typeof body.previousLesson === 'object' &&
+      typeof (body.previousLesson as Record<string, unknown>).topic === 'string' &&
+      ((body.previousLesson as Record<string, unknown>).topic as string).trim().length > 0
+        ? {
+            id:
+              typeof (body.previousLesson as Record<string, unknown>).id === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).id as string).slice(0, 80)
+                : undefined,
+            topic: ((body.previousLesson as Record<string, unknown>).topic as string).trim().slice(0, 200),
+            subTopics: Array.isArray((body.previousLesson as Record<string, unknown>).subTopics)
+              ? ((body.previousLesson as Record<string, unknown>).subTopics as unknown[])
+                  .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                  .map((x) => x.trim().slice(0, 120))
+                  .slice(0, 8)
+              : undefined,
+            lessonSummary:
+              typeof (body.previousLesson as Record<string, unknown>).lessonSummary === 'string'
+                ? ((body.previousLesson as Record<string, unknown>).lessonSummary as string).trim().slice(0, 500)
+                : undefined,
+          }
+        : undefined;
+
+    const referenceUrls = sanitizeReferenceUrls(body.referenceUrls);
+    const sourceText = sourceSections
+      ?.map((s: { heading: string; content: string }) => `${s.heading}: ${s.content}`)
+      .join('\n');
+
+    const researched = await fetchWebGroundedResearch({
+      mainTopic: topic,
+      subTopics,
+      ageGroup,
+      language,
+      teacherName: character.name.split('(')[0].trim(),
+      studentName: secondaryCharacter.name.split('(')[0].trim(),
+      referenceUrls,
+      sourceText,
+    });
+
+    const hwCount = Math.min(40, Math.max(20, researched.homeAssignmentItems.length || 26));
+    const scenes = generateScenePlan({
+      topic,
+      subTopics: subTopics.length > 0 ? subTopics : researched.subTopics,
+      previousLesson,
+      ageGroup,
+      language,
+      durationSec,
+      aspectRatio,
+      character,
+      secondaryCharacter,
+      twoWayDialogueEnabled,
+      templateId,
+      sourceTitle,
+      sourceSections,
+      researchedData: researched,
+      homeworkQuestionCount: hwCount,
+    });
+
+    res.json({
+      researched,
+      scenes,
+      outputFileName: buildOutputFileName(body.projectName || topic, body.episodeNumber),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to fetch web curriculum sources.',
+    });
   }
 });
 
@@ -519,7 +769,101 @@ app.get('/api/jobs/:jobId/thumbnails/:idx', (req, res) => {
   }
 });
 
+const execFileAsync = promisify(execFile);
+
+function hasSupportedVideoSignature(buf: Buffer): boolean {
+  if (buf.length < 16) return false;
+  // EBML (WebM / Matroska)
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+  // ISO BMFF (MP4 / MOV)
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return true;
+  // Ogg / RIFF
+  const head4 = buf.subarray(0, 4).toString('ascii');
+  if (head4 === 'OggS' || head4 === 'RIFF') return true;
+  return false;
+}
+
+app.post(
+  '/api/video/remux-mp4',
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '120mb' }),
+  async (req, res) => {
+    const rawBody = req.body;
+    if (!Buffer.isBuffer(rawBody) || rawBody.length < 64) {
+      res.status(400).json({ error: 'Valid non-empty video recording is required.' });
+      return;
+    }
+    if (!hasSupportedVideoSignature(rawBody)) {
+      res.status(400).json({ error: 'Unsupported video container format.' });
+      return;
+    }
+
+    const tmpRoot = path.resolve(os.tmpdir());
+    const workDir = path.resolve(tmpRoot, `natton_remux_${crypto.randomUUID()}`);
+    if (!workDir.startsWith(tmpRoot + path.sep)) {
+      res.status(500).json({ error: 'Temporary directory check failed.' });
+      return;
+    }
+
+    try {
+      await fs.promises.mkdir(workDir, { recursive: true });
+      const inPath = path.resolve(workDir, 'input.vid');
+      const outPath = path.resolve(workDir, 'output.mp4');
+      await fs.promises.writeFile(inPath, rawBody);
+
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          inPath,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'fast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-movflags',
+          '+faststart',
+          outPath,
+        ],
+        { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 }
+      );
+
+      const mp4Buffer = await fs.promises.readFile(outPath);
+      const rawName = typeof req.query.filename === 'string' ? req.query.filename : 'NATTON_SkillX_Junior_Video.mp4';
+      const safeBase = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.[a-z0-9]+$/i, '') || 'NATTON_SkillX_Junior_Video';
+      const fileName = `${safeBase}.mp4`;
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+      );
+      res.send(mp4Buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to convert video to MP4 format.',
+      });
+    } finally {
+      await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+);
+
 async function startServer() {
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   const distDir = path.resolve(process.cwd(), 'dist');
   const isProd =
     process.env.NODE_ENV === 'production' ||

@@ -96,7 +96,7 @@ export async function buildHomeworkDocxBlob(
   const bodyParts: string[] = [];
 
   bodyParts.push(
-    wParagraph('NATTON SkillX Junior — Next-Day Homework & Answer Key', {
+    wParagraph(`NATTON SkillX Junior — Home Assignment & Answer Key (${pack.items.length} Questions)`, {
       bold: true,
       sizeHalfPt: 34,
       colorHex: '071B4D',
@@ -225,6 +225,29 @@ export async function buildHomeworkDocxBlob(
   nextNum = appendQuestionList('Section A — Multiple Choice Quiz', mcqs, nextNum);
   nextNum = appendQuestionList('Section B — Fill in the Blanks', blanks, nextNum);
   appendQuestionList('Section C — Short Questions & Answers', qas, nextNum);
+
+  if (pack.researchSources && pack.researchSources.length > 0) {
+    bodyParts.push(
+      wParagraph('Verified Google & Web Reference Sources', {
+        bold: true,
+        sizeHalfPt: 22,
+        colorHex: '071B4D',
+        fillHex: 'F0F9FF',
+        spaceBefore: 160,
+        spaceAfter: 60,
+      })
+    );
+    pack.researchSources.forEach((src) => {
+      bodyParts.push(
+        wParagraph(`- ${src.title ? `${src.title}: ` : ''}${src.url}`, {
+          sizeHalfPt: 18,
+          colorHex: '334155',
+          spaceBefore: 20,
+          spaceAfter: 30,
+        })
+      );
+    });
+  }
 
   bodyParts.push(
     wParagraph(
@@ -356,7 +379,7 @@ export function buildHomeworkPdfBlob(
   // Top Header Box
   cmds.push(`0.027 0.106 0.302 rg ${marginX} ${(y - 44).toFixed(1)} ${contentWidth} 48 re f`);
   cmds.push(
-    `BT /F2 14 Tf 1 1 1 rg ${marginX + 12} ${(y - 14).toFixed(1)} Td (${escapePdfText('NATTON SkillX Junior — Homework & Answer Sheet')}) Tj ET`
+    `BT /F2 14 Tf 1 1 1 rg ${marginX + 12} ${(y - 14).toFixed(1)} Td (${escapePdfText(`NATTON SkillX Junior — Home Assignment & Answer Key (${pack.items.length} Qs)`)}) Tj ET`
   );
   cmds.push(
     `BT /F1 9.5 Tf 0.37 0.92 0.83 rg ${marginX + 12} ${(y - 31).toFixed(1)} Td (${escapePdfText(`Chapter: ${pack.mainTopic}  |  Teacher: ${pack.teacherName}  |  Student: ${pack.studentName}`)}) Tj ET`

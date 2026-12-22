@@ -11,7 +11,7 @@ import type {
   VisemeEvent,
   VisemeState,
 } from '../types/studio.ts';
-import { ensureMp4FileName } from './downloadVideo.ts';
+import { ensureMp4FileName, remuxVideoBlobToMp4 } from './downloadVideo.ts';
 import { savePermanentVideoBlob } from './localVideoArchive.ts';
 import {
   deriveChalkboardSlide,
@@ -1273,31 +1273,80 @@ export async function startBrowserRenderJob(params: {
 
   if (hasWebCodecs) {
     try {
-      const videoConfig: VideoEncoderConfig = {
-        codec: 'avc1.42001E',
-        width,
-        height,
-        bitrate: 2_500_000,
-        framerate: fps,
-      };
-      const audioConfig: AudioEncoderConfig = {
-        codec: 'mp4a.40.2',
-        sampleRate,
-        numberOfChannels: 2,
-        bitrate: 128_000,
-      };
+      // Probe H.264 Level 3.1 / 4.0 profiles first because Level 3.0 (avc1.42001E) is rejected for 1280x720 / 720x1280
+      const videoCodecs = [
+        'avc1.4D401F', // Main Level 3.1 (720p)
+        'avc1.42E01F', // Constrained Baseline Level 3.1 (720p)
+        'avc1.64001F', // High Level 3.1 (720p)
+        'avc1.42001F', // Baseline Level 3.1
+        'avc1.4D4028', // Main Level 4.0 (1080p)
+        'avc1.640028', // High Level 4.0 (1080p)
+        'avc1.420028', // Baseline Level 4.0
+        'avc1.42001E', // Baseline Level 3.0 (smaller square)
+      ];
+      const hwPrefs: HardwareAcceleration[] = ['no-preference', 'prefer-software'];
+      let supportedVideoConfig: VideoEncoderConfig | null = null;
 
-      const [vSupport, aSupport] = await Promise.all([
-        VideoEncoder.isConfigSupported(videoConfig),
-        AudioEncoder.isConfigSupported(audioConfig),
-      ]);
+      for (const hw of hwPrefs) {
+        for (const codec of videoCodecs) {
+          const candidate: VideoEncoderConfig = {
+            codec,
+            width,
+            height,
+            bitrate: 2_500_000,
+            framerate: fps,
+            hardwareAcceleration: hw,
+          };
+          const res = await VideoEncoder.isConfigSupported(candidate).catch(() => ({ supported: false }));
+          if (res.supported) {
+            supportedVideoConfig = candidate;
+            break;
+          }
+        }
+        if (supportedVideoConfig) break;
+      }
 
-      if (vSupport.supported && aSupport.supported) {
+      const audioRates = Array.from(new Set([sampleRate, 48000, 44100]));
+      let supportedAudioConfig: AudioEncoderConfig | null = null;
+      for (const rate of audioRates) {
+        const candidate: AudioEncoderConfig = {
+          codec: 'mp4a.40.2',
+          sampleRate: rate,
+          numberOfChannels: 2,
+          bitrate: 128_000,
+        };
+        const res = await AudioEncoder.isConfigSupported(candidate).catch(() => ({ supported: false }));
+        if (res.supported) {
+          supportedAudioConfig = candidate;
+          break;
+        }
+      }
+
+      if (supportedVideoConfig && supportedAudioConfig) {
+        let encodingAudioBuffer = masterAudio;
+        const encSampleRate = supportedAudioConfig.sampleRate;
+        if (encSampleRate !== masterAudio.sampleRate && typeof OfflineAudioContext !== 'undefined') {
+          try {
+            const resampleCtx = new OfflineAudioContext(
+              2,
+              Math.ceil(masterAudio.duration * encSampleRate),
+              encSampleRate
+            );
+            const srcNode = resampleCtx.createBufferSource();
+            srcNode.buffer = masterAudio;
+            srcNode.connect(resampleCtx.destination);
+            srcNode.start(0);
+            encodingAudioBuffer = await resampleCtx.startRendering();
+          } catch {
+            encodingAudioBuffer = masterAudio;
+          }
+        }
+
         const target = new ArrayBufferTarget();
         const muxer = new Muxer({
           target,
           video: { codec: 'avc', width, height, frameRate: fps },
-          audio: { codec: 'aac', numberOfChannels: 2, sampleRate },
+          audio: { codec: 'aac', numberOfChannels: 2, sampleRate: encSampleRate },
           fastStart: 'in-memory',
         });
 
@@ -1315,27 +1364,27 @@ export async function startBrowserRenderJob(params: {
           },
         });
 
-        videoEncoder.configure(videoConfig);
-        audioEncoder.configure(audioConfig);
+        videoEncoder.configure(supportedVideoConfig);
+        audioEncoder.configure(supportedAudioConfig);
 
         // Interleave audio and video chunks chronologically so neither queue overflows or drops tail audio
-        const left = masterAudio.getChannelData(0);
-        const right = masterAudio.numberOfChannels > 1 ? masterAudio.getChannelData(1) : left;
+        const left = encodingAudioBuffer.getChannelData(0);
+        const right = encodingAudioBuffer.numberOfChannels > 1 ? encodingAudioBuffer.getChannelData(1) : left;
         const chunkFrames = 1024;
         let audioOffset = 0;
 
         const encodeAudioChunk = () => {
-          const count = Math.min(chunkFrames, masterAudio.length - audioOffset);
+          const count = Math.min(chunkFrames, encodingAudioBuffer.length - audioOffset);
           if (count <= 0) return;
           const planar = new Float32Array(count * 2);
           planar.set(left.subarray(audioOffset, audioOffset + count), 0);
           planar.set(right.subarray(audioOffset, audioOffset + count), count);
           const audioData = new AudioData({
             format: 'f32-planar',
-            sampleRate,
+            sampleRate: encSampleRate,
             numberOfChannels: 2,
             numberOfFrames: count,
-            timestamp: Math.round((audioOffset / sampleRate) * 1_000_000),
+            timestamp: Math.round((audioOffset / encSampleRate) * 1_000_000),
             data: planar,
           });
           audioEncoder.encode(audioData);
@@ -1348,7 +1397,10 @@ export async function startBrowserRenderJob(params: {
         for (let f = 0; f < totalFrames; f++) {
           if (encodeError) throw encodeError;
           const tSec = f / fps;
-          const targetAudioSample = Math.min(masterAudio.length, Math.ceil(((f + 1) / fps) * sampleRate));
+          const targetAudioSample = Math.min(
+            encodingAudioBuffer.length,
+            Math.ceil(((f + 1) / fps) * encSampleRate)
+          );
           while (audioOffset < targetAudioSample) {
             encodeAudioChunk();
             if (audioEncoder.encodeQueueSize > 20) {
@@ -1381,7 +1433,7 @@ export async function startBrowserRenderJob(params: {
           }
         }
 
-        while (audioOffset < masterAudio.length) {
+        while (audioOffset < encodingAudioBuffer.length) {
           if (encodeError) throw encodeError;
           encodeAudioChunk();
           if (audioEncoder.encodeQueueSize > 20) {
@@ -1404,7 +1456,7 @@ export async function startBrowserRenderJob(params: {
     }
   }
 
-  // Path 2: Unlocked MediaRecorder fallback using pre-mixed masterAudio
+  // Path 2: Unlocked MediaRecorder fallback using pre-mixed masterAudio, then server FFmpeg MP4 remux if browser produced WebM
   let liveAudioRunning = usedWebCodecsMp4;
   if (!videoBlob) {
     let audioCtx: AudioContext | null = null;
@@ -1453,7 +1505,7 @@ export async function startBrowserRenderJob(params: {
 
     const stoppedPromise = new Promise<Blob>((resolve) => {
       recorder.onstop = () => {
-        resolve(new Blob(chunks, { type: recorder.mimeType || preferredMime || 'video/mp4' }));
+        resolve(new Blob(chunks, { type: recorder.mimeType || preferredMime || 'video/webm' }));
       };
     });
 
@@ -1484,12 +1536,29 @@ export async function startBrowserRenderJob(params: {
     }
 
     recorder.stop();
-    videoBlob = await stoppedPromise;
+    const recordedBlob = await stoppedPromise;
     try {
       masterSource?.stop();
       masterSource?.disconnect();
     } catch {
       // Ignore already ended
+    }
+
+    if (recordedBlob.type.toLowerCase().includes('mp4')) {
+      videoBlob = recordedBlob;
+      usedWebCodecsMp4 = true;
+    } else {
+      state.currentStepLabel = 'Converting video stream to universal MP4 format...';
+      state.progress = 97;
+      state.updatedAt = new Date().toISOString();
+      onUpdate({ ...state });
+      const remuxed = await remuxVideoBlobToMp4(recordedBlob, state.outputFileName);
+      if (remuxed) {
+        videoBlob = remuxed;
+        usedWebCodecsMp4 = true;
+      } else {
+        videoBlob = recordedBlob;
+      }
     }
   }
 

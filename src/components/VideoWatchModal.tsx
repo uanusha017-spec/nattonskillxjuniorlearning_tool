@@ -17,7 +17,7 @@ interface Props {
   renderJob?: RenderJobState | null;
   onClose: () => void;
   onOpenTimeline: () => void;
-  onPrepareMp4: () => void;
+  onPrepareMp4: () => Promise<RenderJobState | null | void> | void;
   onDownloadStudyPack?: (format: 'pptx' | 'pdf') => void;
 }
 
@@ -142,6 +142,7 @@ export const VideoWatchModal: React.FC<Props> = ({
             initialViewMode={mp4Ready ? 'mp4' : 'interactive'}
             activeSceneIndex={sceneIdx}
             onSelectScene={setSceneIdx}
+            onPrepareMp4={onPrepareMp4}
           />
         </div>
       </div>

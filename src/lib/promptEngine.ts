@@ -9,8 +9,10 @@ import type {
   AspectRatio,
   CharacterProfile,
   DialogueTurn,
+  GroundedResearchPayload,
   HomeworkPack,
   HomeworkQuestionItem,
+  ResearchedCheckItem,
   SceneItem,
   SceneSectionType,
   StudyConceptNote,
@@ -471,6 +473,62 @@ function summarizeDocSentence(raw: string, maxChars = 185): string {
   return out;
 }
 
+function normalizeQuestionFingerprint(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildInteractiveCheckBlueprint(params: {
+  titlePrefix: string;
+  subTopic: string;
+  check: ResearchedCheckItem;
+  studentShort: string;
+  camera?: string;
+}): RawSceneBlueprint {
+  const isBlank = params.check.type === 'fill_blank' || params.check.question.includes('_____');
+  const opts = params.check.options?.slice(0, 4) || [];
+  const optText =
+    !isBlank && opts.length >= 2
+      ? ` ${opts.map((o, i) => `${String.fromCharCode(65 + i)}) ${o}`).join(', ')}?`
+      : '';
+
+  return {
+    sectionType: 'Interactive Question',
+    title: `${params.titlePrefix}: ${params.subTopic}`,
+    keyword: isBlank ? 'FILL BLANK' : 'QUIZ · QUESTION',
+    emotion: 'Playful Questioning',
+    camera: params.camera || 'Direct classroom eye-level shot',
+    action: `Teacher presenting ${isBlank ? 'Fill-in-the-Blank' : 'Quiz'} on Smartboard, Student thinking, then immediate Answer Reveal`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: isBlank
+          ? `Quick Fill in the Blank! ${params.check.question} Think carefully, ${params.studentShort}!`
+          : `Quick Quiz Check! ${params.check.question}${optText}`,
+        textKn: isBlank
+          ? `ಖಾಲಿ ಜಾಗ ತುಂಬಿರಿ! ${params.check.question} ಸರಿಯಾಗಿ ಯೋಚಿಸಿ ${params.studentShort}!`
+          : `ರಸಪ್ರಶ್ನೆ ಸಮಯ! ${params.check.question}`,
+        keyword: isBlank ? 'FILL BLANK' : 'QUIZ · QUESTION',
+      },
+      {
+        speaker: 'secondary',
+        textEn: `Hmm Teacher, let me pause and recall what we just learned about ${params.subTopic}... I think I have it!`,
+        textKn: `ಹ್ಮ್ ಟೀಚರ್, ${params.subTopic} ಬಗ್ಗೆ ನಾವು ಕಲಿತಿದ್ದನ್ನು ನೆನಪಿಸಿಕೊಳ್ಳುತ್ತೇನೆ... ನನಗೆ ಉತ್ತರ ಗೊತ್ತಿದೆ!`,
+        keyword: 'THINK TIME',
+      },
+      {
+        speaker: 'primary',
+        textEn: `Correct! The answer is "${params.check.answer}". ${params.check.explanation}`,
+        textKn: `ಸರಿಯಾದ ಉತ್ತರ: "${params.check.answer}"! ${params.check.explanation}`,
+        keyword: `ANSWER: ${params.check.answer.slice(0, 30)}`,
+      },
+    ],
+  };
+}
+
 interface RawSceneBlueprint {
   sectionType: SceneSectionType;
   title: string;
@@ -495,6 +553,8 @@ export function generateScenePlan(params: {
   templateId?: string;
   sourceTitle?: string;
   sourceSections?: DocumentSourceSection[];
+  researchedData?: GroundedResearchPayload;
+  homeworkQuestionCount?: number;
 }): SceneItem[] {
   const teacher =
     params.character ||
@@ -509,7 +569,8 @@ export function generateScenePlan(params: {
   const teacherShort = teacher.name.split('(')[0].trim();
   const studentShort = student.name.split('(')[0].trim();
 
-  const mainTopic = (params.topic || params.sourceTitle || 'Smart Chapter').trim();
+  const researched = params.researchedData;
+  const mainTopic = (params.topic || params.sourceTitle || researched?.mainTopic || 'Smart Chapter').trim();
   const explicitSubs = (params.subTopics || []).map((s) => s.trim()).filter(Boolean);
   const docSections = (params.sourceSections || []).filter(
     (s) => s.heading?.trim() && s.content?.trim()
@@ -518,22 +579,25 @@ export function generateScenePlan(params: {
   const effectiveSubs =
     explicitSubs.length > 0
       ? explicitSubs
-      : docSections.length > 0
-        ? docSections.map((s) => s.heading.trim())
-        : pickDomainMatch(mainTopic)?.modules.map((m) => m.title) || [
-            `Core Idea of ${mainTopic}`,
-            `How ${mainTopic} Works`,
-          ];
+      : researched?.subTopics?.length
+        ? researched.subTopics
+        : docSections.length > 0
+          ? docSections.map((s) => s.heading.trim())
+          : pickDomainMatch(mainTopic)?.modules.map((m) => m.title) || [
+              `Core Idea of ${mainTopic}`,
+              `How ${mainTopic} Works`,
+            ];
 
   const domain = pickDomainMatch(mainTopic, effectiveSubs);
   const modules = effectiveSubs.map((sub, idx) =>
     buildModuleForSubTopic(mainTopic, sub, idx, domain, params.ageGroup)
   );
   const template = VIDEO_TEMPLATES.find((t) => t.id === params.templateId);
+  const hwTargetCount = Math.min(40, Math.max(20, params.homeworkQuestionCount || researched?.homeAssignmentItems?.length || 26));
 
   const blueprints: RawSceneBlueprint[] = [];
 
-  // 1. Opening Scene: Revision Bridge (if linked to previous chapter) OR Curiosity Hook
+  // 1. Optional Revision Bridge when continuing from a previous chapter
   if (params.previousLesson?.topic) {
     const prevTopic = params.previousLesson.topic.trim();
     const prevSubs =
@@ -551,7 +615,7 @@ export function generateScenePlan(params: {
         {
           speaker: 'primary',
           textEn: adaptSentenceForAge(
-            `Welcome back ${studentShort}! Before we begin "${mainTopic}", let us quickly revise our last chapter "${prevTopic}" and check ${prevSubs} from yesterday’s homework!`,
+            `Welcome back ${studentShort}! Before we explain "${mainTopic}", let us quickly revise our last chapter "${prevTopic}" and check ${prevSubs} from yesterday’s homework!`,
             params.ageGroup
           ),
           textKn: `ಮತ್ತೆ ಸ್ವಾಗತ ${studentShort}! "${mainTopic}" ಕಲಿಯುವ ಮುನ್ನ ನಮ್ಮ ಹಿಂದಿನ ಪಾಠ "${prevTopic}" ಮತ್ತು ನೆನ್ನೆಯ ಹೋಂವರ್ಕ್ ಅನ್ನು ಪುನರಾವರ್ತಿಸೋಣ!`,
@@ -560,7 +624,7 @@ export function generateScenePlan(params: {
         {
           speaker: 'secondary',
           textEn: adaptSentenceForAge(
-            `Yes ${teacherShort} Teacher! I finished yesterday’s "${prevTopic}" homework! How does that link directly to "${mainTopic}" today?`,
+            `Yes ${teacherShort} Teacher! I completed yesterday’s "${prevTopic}" homework! How does it connect to "${mainTopic}" today?`,
             params.ageGroup
           ),
           textKn: `ಹೌದು ${teacherShort} ಟೀಚರ್! ನೆನ್ನೆಯ "${prevTopic}" ಪಾಠದ ಹೋಂವರ್ಕ್ ಪೂರ್ಣಗೊಳಿಸಿದ್ದೇನೆ. ಅದು ಇಂದಿನ "${mainTopic}" ಪಾಠಕ್ಕೆ ಹೇಗೆ ಸಂಬಂಧಿಸಿದೆ?`,
@@ -569,147 +633,173 @@ export function generateScenePlan(params: {
         {
           speaker: 'primary',
           textEn: adaptSentenceForAge(
-            `Great question! "${prevTopic}" gave us the foundation—now "${mainTopic}" takes the next step into ${effectiveSubs.slice(0, 3).join(', ')}.`,
+            `Great question! "${prevTopic}" built our foundation—now let us explain "${mainTopic}" and its sub-topics: ${effectiveSubs.slice(0, 3).join(', ')}.`,
             params.ageGroup
           ),
-          textKn: `ಒಳ್ಳೆಯ ಪ್ರಶ್ನೆ! "${prevTopic}" ನಮಗೆ ಮೂಲಭೂತ ಅಡಿಪಾಯ ನೀಡಿತು—ಈಗ "${mainTopic}" ಮುಂದಿನ ಹಂತವನ್ನು ವಿವರಿಸುತ್ತದೆ.`,
+          textKn: `ಒಳ್ಳೆಯ ಪ್ರಶ್ನೆ! "${prevTopic}" ನಮಗೆ ಅಡಿಪಾಯ ನೀಡಿತು—ಈಗ "${mainTopic}" ಮತ್ತು ಅದರ ಉಪವಿಷಯಗಳನ್ನು ವಿವರಿಸೋಣ.`,
           keyword: 'NEW CHAPTER',
-        },
-      ],
-    });
-  } else {
-    const hookQ =
-      domain?.hookQuestion ||
-      `Welcome ${studentShort}! Have you ever wondered WHY "${mainTopic}" works that way around us every day?`;
-    const hookS =
-      domain?.hookStudent ||
-      `${teacherShort} Teacher! Let us look closely at ${effectiveSubs.slice(0, 3).join(' and ')} on the green board!`;
-    blueprints.push({
-      sectionType: 'Hook',
-      title: `Chapter Intro: ${mainTopic}`,
-      keyword: 'DISCOVER',
-      emotion: 'Excited & Curious',
-      camera: 'Gentle push-in medium close-up',
-      action: 'Teacher inviting Student to ask curious why-questions beside the green board',
-      turns: [
-        {
-          speaker: 'primary',
-          textEn: adaptSentenceForAge(hookQ, params.ageGroup),
-          textKn: `"${mainTopic}" ಹೇಗೆ ಮತ್ತು ಏಕೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಎಂದು ಯೋಚಿಸಿದ್ದೀರಾ? ಬನ್ನಿ ನೋಡೋಣ!`,
-          keyword: 'DISCOVER',
-        },
-        {
-          speaker: 'secondary',
-          textEn: adaptSentenceForAge(hookS, params.ageGroup),
-          textKn: `${teacherShort} ಟೀಚರ್, ಗ್ರೀನ್ ಬೋರ್ಡ್ ಮೇಲೆ ಇದನ್ನು ಹಂತ-ಹಂತವಾಗಿ ತಿಳಿಸಿಕೊಡಿ!`,
-          keyword: 'ASK WHY',
         },
       ],
     });
   }
 
-  // 2. Teach each Sub-Topic as Teacher-Student Communication, plus IN-BETWEEN Quiz / Fill-in-the-Blank Checkpoints!
+  // 2. Opening Topic & Sub-Topics Overview Explanation BEFORE Deep Concept Scenes
+  const fallbackOverviewEn =
+    domain?.introSummary
+      ? `${domain.introSummary} In this lesson on "${mainTopic}", we will clearly explain ${effectiveSubs.join(', ')}.`
+      : `Welcome ${studentShort}! Today we are learning "${mainTopic}". It explains how ${effectiveSubs.join(', ')} work together step by step with clear everyday examples.`;
+  const overviewEn = researched?.overviewExplanationEn?.trim() || fallbackOverviewEn;
+  const overviewKn =
+    researched?.overviewExplanationKn?.trim() ||
+    `ಸ್ವಾಗತ ${studentShort}! ಇಂದು ನಾವು "${mainTopic}" ಹಾಗೂ ಅದರ ಮುಖ್ಯ ಉಪವಿಷಯಗಳಾದ ${effectiveSubs.join(', ')} ಕುರಿತು ವಿವರವಾಗಿ ಕಲಿಯೋಣ.`;
+  const overviewStudentEn =
+    researched?.overviewStudentReactionEn?.trim() ||
+    `${teacherShort} Teacher! Having the big picture of "${mainTopic}" and its sub-topics (${effectiveSubs.slice(0, 3).join(', ')}) makes me excited for a quick warm-up check!`;
+  const overviewStudentKn =
+    researched?.overviewStudentReactionKn?.trim() ||
+    `${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ಸಂಪೂರ್ಣ ಪರಿಚಯ ಈಗ ಸ್ಪಷ್ಟವಾಗಿದೆ. ಚಿಕ್ಕ ಪ್ರಶ್ನೆಗಳಿಗೆ ನಾನು ಸಿದ್ಧ!`;
+
+  blueprints.push({
+    sectionType: 'Hook',
+    title: `Topic Overview: ${mainTopic}`,
+    keyword: 'TOPIC INTRO',
+    emotion: 'Warm & Encouraging',
+    camera: 'Balanced studio wide-to-medium push-in',
+    action: `Teacher ${teacherShort} explaining the Main Topic "${mainTopic}" and Sub-Topics before deep dive`,
+    turns: [
+      {
+        speaker: 'primary',
+        textEn: adaptSentenceForAge(overviewEn, params.ageGroup),
+        textKn: overviewKn,
+        keyword: 'TOPIC INTRO',
+      },
+      {
+        speaker: 'secondary',
+        textEn: adaptSentenceForAge(overviewStudentEn, params.ageGroup),
+        textKn: overviewStudentKn,
+        keyword: 'OVERVIEW',
+      },
+    ],
+  });
+
+  // 3. 1 to 2 Intro Warm-Up Quiz / Fill-in-the-Blank Checks based on the Opening Explanation
+  const introChecks: ResearchedCheckItem[] =
+    researched?.introWarmupChecks?.length
+      ? researched.introWarmupChecks.slice(0, 2)
+      : [
+          {
+            type: 'mcq',
+            question: `Based on our introduction, which sub-topics are part of "${mainTopic}" today?`,
+            options: [
+              effectiveSubs.slice(0, 2).join(' & '),
+              'Unrelated outer space rocks',
+              'Random calendar dates',
+              'Silent movie subtitles',
+            ],
+            answer: effectiveSubs.slice(0, 2).join(' & '),
+            explanation: `We just introduced ${effectiveSubs.join(', ')} as the core pillars of "${mainTopic}".`,
+          },
+          {
+            type: 'fill_blank',
+            question: `Our chapter "${mainTopic}" connects ${effectiveSubs[0]} step by step using _____ examples.`,
+            answer: 'real-world',
+            explanation: `Every lesson connects "${mainTopic}" to real-world observations before solving practice problems.`,
+          },
+        ];
+
+  introChecks.forEach((chk, idx) => {
+    blueprints.push(
+      buildInteractiveCheckBlueprint({
+        titlePrefix: idx === 0 ? 'Intro Warm-Up Quiz' : 'Intro Fill in the Blank',
+        subTopic: mainTopic,
+        check: chk,
+        studentShort,
+      })
+    );
+  });
+
+  // 4. Deep Sub-Topic Explanations + 2 to 3 In-Between Quiz & Fill-in-the-Blank Checkpoints
+  const researchedSubs = researched?.subTopicLessons || [];
+  let inBetweenChecksAdded = 0;
+  const maxInBetweenChecks = Math.min(3, Math.max(2, modules.length));
+
   for (let idx = 0; idx < modules.length; idx++) {
     const mod = modules[idx];
+    const rSub = researchedSubs[idx];
     const matchingDoc = docSections[idx];
     const docSnippet = matchingDoc ? summarizeDocSentence(matchingDoc.content, 165) : '';
 
+    const subTitle = rSub?.subTopic || mod.title;
+    const subKeyword = rSub?.keyword || mod.keyword;
+    const teacherExplEn =
+      rSub?.teacherExplanationEn ||
+      (docSnippet ? `Now look at ${subTitle}: ${docSnippet}` : mod.teacherEn);
+    const teacherExplKn =
+      rSub?.teacherExplanationKn || (docSnippet ? `${subTitle}: ${docSnippet}` : mod.teacherKn);
+    const studentRespEn = rSub?.studentResponseEn || mod.studentEn;
+    const studentRespKn = rSub?.studentResponseKn || mod.studentKn;
+
     blueprints.push({
       sectionType: idx === 0 ? 'Introduction' : 'Main Concept',
-      title: `${idx + 1}. ${mod.title}`,
-      keyword: mod.keyword,
+      title: `${idx + 1}. ${subTitle}`,
+      keyword: subKeyword,
       emotion: 'Focused & Encouraging',
       camera: idx % 2 === 0 ? 'Balanced 3/4 classroom medium shot' : 'Slow lateral pan across green board',
-      action: `Teacher ${teacherShort} explaining sub-topic "${mod.title}" while Student ${studentShort} discusses`,
+      action: `Teacher ${teacherShort} explaining sub-topic "${subTitle}" with grounded facts while Student ${studentShort} interacts`,
       turns: [
         {
           speaker: 'primary',
-          textEn: docSnippet
-            ? adaptSentenceForAge(`Now look at ${mod.title}: ${docSnippet}`, params.ageGroup)
-            : mod.teacherEn,
-          textKn: docSnippet ? `${mod.title}: ${docSnippet}` : mod.teacherKn,
-          keyword: mod.keyword,
+          textEn: adaptSentenceForAge(teacherExplEn, params.ageGroup),
+          textKn: teacherExplKn,
+          keyword: subKeyword,
         },
         {
           speaker: 'secondary',
-          textEn: mod.studentEn,
-          textKn: mod.studentKn,
+          textEn: adaptSentenceForAge(studentRespEn, params.ageGroup),
+          textKn: studentRespKn,
           keyword: 'STUDENT ASK',
         },
       ],
     });
 
-    // Insert IN-BETWEEN Quiz or Fill-in-the-Blanks with Think Pause + Immediate Answer Reveal!
-    // Place after sub-topic 1 and every alternating sub-topic (at least once in between concept scenes, capped to keep total balanced)
-    const shouldPlaceCheckpointHere =
-      idx === 0 || (modules.length >= 3 && idx === Math.floor(modules.length / 2));
+    // Place 2–3 in-between Quiz / Fill-in-the-Blank checkpoints after explained sub-topics
+    const remainingSubs = modules.length - 1 - idx;
+    const neededLater = maxInBetweenChecks - inBetweenChecksAdded;
+    const shouldInsertCheck =
+      inBetweenChecksAdded < maxInBetweenChecks &&
+      (idx === 0 || idx === modules.length - 1 || remainingSubs < neededLater || idx % 2 === 1);
 
-    if (shouldPlaceCheckpointHere) {
-      const useFillBlank = idx % 2 === 1 || (modules.length === 1 && idx === 0);
-      if (useFillBlank) {
-        blueprints.push({
-          sectionType: 'Interactive Question',
-          title: `Fill in the Blank: ${mod.title}`,
-          keyword: 'FILL BLANK',
-          emotion: 'Playful Questioning',
-          camera: 'Direct classroom eye-level shot',
-          action: 'Teacher writing Fill-in-the-Blank on chalkboard, Student thinking, then Teacher revealing the answer',
-          turns: [
-            {
-              speaker: 'primary',
-              textEn: `Quick Fill in the Blank! ${mod.blankPrompt} Think carefully, ${studentShort}!`,
-              textKn: `ಖಾಲಿ ಜಾಗ ತುಂಬಿರಿ! ${mod.blankPrompt} ಸರಿಯಾಗಿ ಯೋಚಿಸಿ ${studentShort}!`,
-              keyword: 'FILL BLANK',
-            },
-            {
-              speaker: 'secondary',
-              textEn: `Hmm Teacher, let me pause and think about what we just learned in ${mod.title}... I have an answer!`,
-              textKn: `ಹ್ಮ್ ಟೀಚರ್, ನಾನು ಒಂದು ಕ್ಷಣ ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ... ನನಗೆ ಉತ್ತರ ಗೊತ್ತಿದೆ!`,
-              keyword: 'THINK TIME',
-            },
-            {
-              speaker: 'primary',
-              textEn: `Correct! The answer is "${mod.blankAnswer}". ${mod.blankExplanation}`,
-              textKn: `ಸರಿಯಾದ ಉತ್ತರ: "${mod.blankAnswer}"! ${mod.blankExplanation}`,
-              keyword: `ANSWER: ${mod.blankAnswer.slice(0, 30)}`,
-            },
-          ],
-        });
-      } else {
-        const optText = `A) ${mod.quizOptions[0]}, B) ${mod.quizOptions[1]}, or C) ${mod.quizOptions[2]}`;
-        blueprints.push({
-          sectionType: 'Interactive Question',
-          title: `Quick Quiz: ${mod.title}`,
-          keyword: 'QUIZ · QUESTION',
-          emotion: 'Playful Questioning',
-          camera: 'Direct classroom eye-level shot',
-          action: 'Teacher asking MCQ Quiz on chalkboard, waiting briefly, and immediately revealing the answer',
-          turns: [
-            {
-              speaker: 'primary',
-              textEn: `Pop Quiz Time! ${mod.quizQuestion} Is it ${optText}?`,
-              textKn: `ರಸಪ್ರಶ್ನೆ ಸಮಯ! ${mod.quizQuestion}`,
-              keyword: 'QUIZ · QUESTION',
-            },
-            {
-              speaker: 'secondary',
-              textEn: `Wait a second Teacher... let me check the clues on the board before I pick!`,
-              textKn: `ಒಂದು ಕ್ಷಣ ಟೀಚರ್... ಬೋರ್ಡ್ ಮೇಲಿನ ಸುಳಿವು ನೋಡಿ ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ!`,
-              keyword: 'THINK TIME',
-            },
-            {
-              speaker: 'primary',
-              textEn: `Spot on! The answer is: ${mod.quizAnswer}. ${mod.quizExplanation}`,
-              textKn: `ಅದ್ಭುತ! ಸರಿಯಾದ ಉತ್ತರ: ${mod.quizAnswer}.`,
-              keyword: `ANSWER: ${mod.quizAnswer.slice(0, 30)}`,
-            },
-          ],
-        });
-      }
+    if (shouldInsertCheck) {
+      inBetweenChecksAdded += 1;
+      const defaultCheck: ResearchedCheckItem =
+        inBetweenChecksAdded % 2 === 0
+          ? {
+              type: 'fill_blank',
+              question: mod.blankPrompt,
+              answer: mod.blankAnswer,
+              explanation: mod.blankExplanation,
+            }
+          : {
+              type: 'mcq',
+              question: mod.quizQuestion,
+              options: mod.quizOptions,
+              answer: mod.quizAnswer,
+              explanation: mod.quizExplanation,
+            };
+      const chosenCheck = rSub?.inVideoCheck || defaultCheck;
+      blueprints.push(
+        buildInteractiveCheckBlueprint({
+          titlePrefix: chosenCheck.type === 'fill_blank' ? 'Fill in the Blank' : 'In-Lesson Quiz',
+          subTopic: subTitle,
+          check: chosenCheck,
+          studentShort,
+        })
+      );
     }
   }
 
-  // Always include a Real-World Example if video has multiple modules or room
+  // Ensure at least 2 in-between Quiz / Fill-in-the-Blank checks even when only 1 sub-topic was provided
+  const primaryResearched = researchedSubs[0];
   const primaryMod = modules[0];
   blueprints.push({
     sectionType: 'Real-World Example',
@@ -717,58 +807,48 @@ export function generateScenePlan(params: {
     keyword: 'REAL WORLD',
     emotion: 'Delighted Discovery',
     camera: 'Wide collaborative discovery view',
-    action: 'Demonstrating how the chapter concepts happen in everyday school and home life',
+    action: 'Demonstrating how the researched chapter concepts appear in everyday life',
     turns: [
       {
         speaker: 'primary',
-        textEn: primaryMod.exampleEn,
-        textKn: primaryMod.exampleKn,
+        textEn: adaptSentenceForAge(
+          primaryResearched?.realWorldExampleEn || primaryMod.exampleEn,
+          params.ageGroup
+        ),
+        textKn: primaryResearched?.realWorldExampleKn || primaryMod.exampleKn,
         keyword: 'REAL WORLD',
       },
       {
         speaker: 'secondary',
-        textEn: `Now whenever I see "${mainTopic}" around me, I can explain ${effectiveSubs.slice(0, 2).join(' and ')} to my friends!`,
+        textEn: `Now whenever I see "${mainTopic}" around me, I can clearly explain ${effectiveSubs.slice(0, 2).join(' and ')} to my friends!`,
         textKn: `ಈಗ ನನ್ನ ಸುತ್ತಮುತ್ತ "${mainTopic}" ನೋಡಿದಾಗೆಲ್ಲಾ ನನ್ನ ಸ್ನೇಹಿತರಿಗೆ ವಿವರಿಸಬಲ್ಲೆ!`,
         keyword: 'AHA MOMENT',
       },
     ],
   });
 
-  // Ensure if no second Interactive Question occurred (e.g., 1 subtopic), add Fill in the Blank right after Real-World Example too
-  if (blueprints.filter((b) => b.sectionType === 'Interactive Question').length < 2) {
+  if (inBetweenChecksAdded < 2) {
     const checkMod = modules[modules.length - 1];
-    blueprints.push({
-      sectionType: 'Interactive Question',
-      title: `Fill in the Blank: ${checkMod.title}`,
-      keyword: 'FILL BLANK',
-      emotion: 'Playful Questioning',
-      camera: 'Direct classroom eye-level shot',
-      action: 'In-video Fill-in-the-Blank check with brief think pause and immediate answer reveal',
-      turns: [
-        {
-          speaker: 'primary',
-          textEn: `Before our summary—fill in the blank! ${checkMod.blankPrompt}`,
-          textKn: `ಸಾರಾಂಶದ ಮೊದಲು ಖಾಲಿ ಜಾಗ ತುಂಬಿರಿ! ${checkMod.blankPrompt}`,
-          keyword: 'FILL BLANK',
+    blueprints.push(
+      buildInteractiveCheckBlueprint({
+        titlePrefix: 'Fill in the Blank',
+        subTopic: checkMod.title,
+        check: {
+          type: 'fill_blank',
+          question: checkMod.blankPrompt,
+          answer: checkMod.blankAnswer,
+          explanation: checkMod.blankExplanation,
         },
-        {
-          speaker: 'secondary',
-          textEn: `Let me think carefully for a moment... oh, I remember from ${checkMod.title}!`,
-          textKn: `ಒಂದು ಕ್ಷಣ ಯೋಚಿಸೋಣ... ಓಹ್ ನನಗೆ ನೆನಪಿದೆ!`,
-          keyword: 'THINK TIME',
-        },
-        {
-          speaker: 'primary',
-          textEn: `Yes! The answer is "${checkMod.blankAnswer}". ${checkMod.blankExplanation}`,
-          textKn: `ಸರಿ! ಉತ್ತರ "${checkMod.blankAnswer}".`,
-          keyword: `ANSWER: ${checkMod.blankAnswer.slice(0, 30)}`,
-        },
-      ],
-    });
+        studentShort,
+      })
+    );
   }
 
-  // 3. Complete End-of-Video Chapter Summary
+  // 5. Complete End-of-Video Chapter Summary
   const subSummaryList = effectiveSubs.slice(0, 5).join(', ');
+  const summaryTextEn =
+    researched?.lessonSummary?.trim() ||
+    `Let us summarize our chapter "${mainTopic}"! Today we explored ${subSummaryList} step by step with visual examples and interactive checks.`;
   blueprints.push({
     sectionType: 'Conclusion',
     title: `Complete Summary: ${mainTopic}`,
@@ -779,17 +859,14 @@ export function generateScenePlan(params: {
     turns: [
       {
         speaker: 'primary',
-        textEn: adaptSentenceForAge(
-          `Let us summarize our whole chapter "${mainTopic}"! Today we explored ${subSummaryList} step by step with visual clues and quizzes.`,
-          params.ageGroup
-        ),
+        textEn: adaptSentenceForAge(summaryTextEn, params.ageGroup),
         textKn: `ಈಗ ನಮ್ಮ "${mainTopic}" ಪಾಠದ ಸಂಪೂರ್ಣ ಸಾರಾಂಶ ನೋಡೋಣ! ಇಂದು ನಾವು ${subSummaryList} ಕಲಿತಿದ್ದೇವೆ.`,
         keyword: 'SUMMARY',
       },
       {
         speaker: 'secondary',
         textEn: adaptSentenceForAge(
-          `Thank you ${teacherShort} Teacher! Every sub-topic in "${mainTopic}" makes total sense now—no memorizing needed!`,
+          `Thank you ${teacherShort} Teacher! Every sub-topic in "${mainTopic}" makes complete sense now!`,
           params.ageGroup
         ),
         textKn: `ಧನ್ಯವಾದಗಳು ${teacherShort} ಟೀಚರ್! "${mainTopic}" ನ ಪ್ರತಿಯೊಂದು ಉಪವಿಷಯವೂ ಈಗ ಸ್ಪಷ್ಟವಾಗಿದೆ!`,
@@ -798,26 +875,26 @@ export function generateScenePlan(params: {
     ],
   });
 
-  // 4. Tomorrow's Mixed Homework Callout + NATTON SkillX Junior Outro
+  // 6. Ending Home Assignment Scene (20-40 DIFFERENT questions & answers saved in Admin Panel)
   blueprints.push({
     sectionType: 'Call to Action',
-    title: 'Tomorrow Homework & NATTON Outro',
-    keyword: 'HOMEWORK',
+    title: `Home Assignment (${hwTargetCount} Questions)`,
+    keyword: 'HOME ASSIGNMENT',
     emotion: 'Celebratory',
     camera: 'Clean centered studio sign-off',
-    action: 'Teacher assigning mixed Quiz, Fill-in-the-Blank, and Q&A homework stored in Admin Panel',
+    action: `Displaying Home Assignment heading on Smartboard with ${hwTargetCount} fresh Q&A stored in Admin Panel`,
     turns: [
       {
         speaker: 'primary',
-        textEn: `For tomorrow’s practice, your complete mixed homework on "${mainTopic}"—with quizzes, fill-in-the-blanks, and question answers—is saved in the Admin Homework Bank as Word & PDF!`,
-        textKn: `ನಾಳಿನ ಅಭ್ಯಾಸಕ್ಕಾಗಿ "${mainTopic}" ಪಾಠದ ಸಂಪೂರ್ಣ ಹೋಂವರ್ಕ್, ರಸಪ್ರಶ್ನೆ ಮತ್ತು ಪ್ರಶ್ನೋತ್ತರಗಳು ಅಡ್ಮಿನ್ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ Word ಮತ್ತು PDF ರೂಪದಲ್ಲಿ ಸಿದ್ಧವಾಗಿದೆ!`,
-        keyword: 'HOMEWORK',
+        textEn: `Time for your Home Assignment on "${mainTopic}"! We have prepared ${hwTargetCount} brand-new Quiz, Fill-in-the-Blank, and Q&A questions—every single one different from today’s video—saved with complete answers in the Admin Panel as Word & PDF!`,
+        textKn: `"${mainTopic}" ಪಾಠದ ಹೋಂ ಅಸೈನ್‌ಮೆಂಟ್ ಸಮಯ! ವೀಡಿಯೊದಲ್ಲಿ ಕೇಳಿದ ಪ್ರಶ್ನೆಗಳಿಗಿಂತ ಭಿನ್ನವಾದ ${hwTargetCount} ಹೊಸ ಪ್ರಶ್ನೋತ್ತರಗಳು ಉತ್ತರ ಸಹಿತ ಅಡ್ಮಿನ್ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ Word ಮತ್ತು PDF ರೂಪದಲ್ಲಿ ಲಭ್ಯವಿವೆ!`,
+        keyword: 'HOME ASSIGNMENT',
       },
       {
         speaker: 'secondary',
-        textEn: `Awesome! We will complete our homework before next chapter’s revision! Keep learning with NATTON SkillX Junior!`,
-        textKn: `ಸೂಪರ್! ಮುಂದಿನ ಪಾಠದ ಮೊದಲು ನಾವು ಹೋಂವರ್ಕ್ ಪೂರ್ಣಗೊಳಿಸುತ್ತೇವೆ! NATTON SkillX Junior ಜೊತೆ ಕಲಿಯುತ್ತಿರಿ!`,
-        keyword: 'CREATE',
+        textEn: `Awesome! I will solve all ${hwTargetCount} Home Assignment questions before our next chapter revision! Keep learning with NATTON SkillX Junior!`,
+        textKn: `ಸೂಪರ್! ಮುಂದಿನ ಪಾಠದ ಮೊದಲು ಎಲ್ಲಾ ${hwTargetCount} ಹೋಂ ಅಸೈನ್‌ಮೆಂಟ್ ಪ್ರಶ್ನೆಗಳನ್ನು ಪೂರ್ಣಗೊಳಿಸುತ್ತೇನೆ! NATTON SkillX Junior ಜೊತೆ ಕಲಿಯುತ್ತಿರಿ!`,
+        keyword: 'HOME ASSIGNMENT',
       },
     ],
   });
@@ -1152,61 +1229,168 @@ export function generateChapterHomeworkPack(params: {
   studentName: string;
   ageGroup: AgeGroup;
   language: VideoLanguage;
+  researchedData?: GroundedResearchPayload;
+  scenes?: SceneItem[];
 }): HomeworkPack {
-  const mainTopic = (params.mainTopic || params.projectName || 'Educational Lesson').trim();
+  const researched = params.researchedData;
+  const mainTopic = (params.mainTopic || params.projectName || researched?.mainTopic || 'Educational Lesson').trim();
   const domain = pickDomainMatch(mainTopic, params.subTopics);
   const effectiveSubs =
     params.subTopics.length > 0
       ? params.subTopics
-      : domain?.modules.map((m) => m.title) || [`Core Idea of ${mainTopic}`, `Everyday Application`];
+      : researched?.subTopics?.length
+        ? researched.subTopics
+        : domain?.modules.map((m) => m.title) || [`Core Idea of ${mainTopic}`, `Everyday Application`];
   const modules = effectiveSubs.map((sub, idx) =>
     buildModuleForSubTopic(mainTopic, sub, idx, domain, params.ageGroup)
   );
 
+  // Track every question asked inside the video so Home Assignment & Study Deck NEVER repeat video questions
+  const inVideoKeys = new Set<string>();
+  researched?.introWarmupChecks?.forEach((chk) => {
+    if (chk.question) inVideoKeys.add(normalizeQuestionFingerprint(chk.question));
+  });
+  researched?.subTopicLessons?.forEach((sub) => {
+    if (sub.inVideoCheck?.question) {
+      inVideoKeys.add(normalizeQuestionFingerprint(sub.inVideoCheck.question));
+    }
+  });
+  (params.scenes || []).forEach((sc) => {
+    if (sc.sectionType === 'Interactive Question') {
+      const promptTurn = sc.dialogueTurns?.[0]?.textEn || sc.narrationEn || '';
+      if (promptTurn) {
+        inVideoKeys.add(normalizeQuestionFingerprint(promptTurn));
+      }
+      sc.dialogueTurns?.forEach((t) => {
+        if (t.textEn) inVideoKeys.add(normalizeQuestionFingerprint(t.textEn));
+      });
+    }
+  });
+
+  const isAskedInVideo = (questionText: string): boolean => {
+    const fp = normalizeQuestionFingerprint(questionText);
+    if (!fp) return true;
+    if (inVideoKeys.has(fp)) return true;
+    for (const vidKey of inVideoKeys) {
+      if (fp.length >= 18 && (vidKey.includes(fp) || fp.includes(vidKey))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const studyConceptNotes: StudyConceptNote[] =
+    researched?.subTopicLessons?.length
+      ? researched.subTopicLessons.map((sub) => ({
+          subTopic: sub.subTopic,
+          keyPoint: sub.keyword,
+          teacherExplanation: sub.teacherExplanationEn,
+          realWorldExample: sub.realWorldExampleEn,
+        }))
+      : modules.map((mod) => ({
+          subTopic: mod.title,
+          keyPoint: mod.keyword,
+          teacherExplanation: mod.teacherEn,
+          realWorldExample: mod.exampleEn,
+        }));
+
+  const extras = buildStudyExtras(mainTopic, modules, params.ageGroup);
+  const vocabList = researched?.vocabulary?.length ? researched.vocabulary : extras.vocabulary;
+
   const items: HomeworkQuestionItem[] = [];
-  const studyConceptNotes: StudyConceptNote[] = [];
+  const seenHwKeys = new Set<string>();
+  const pushUniqueHwItem = (candidate: HomeworkQuestionItem) => {
+    if (items.length >= 40) return;
+    const fp = normalizeQuestionFingerprint(candidate.question);
+    if (!fp || seenHwKeys.has(fp) || isAskedInVideo(candidate.question)) return;
+    seenHwKeys.add(fp);
+    items.push(candidate);
+  };
 
-  // Build mixed MCQ Quiz + Fill-in-the-Blank + Short Question & Answer across ALL sub-topics
-  modules.forEach((mod, idx) => {
-    studyConceptNotes.push({
-      subTopic: mod.title,
-      keyPoint: mod.keyword,
-      teacherExplanation: mod.teacherEn,
-      realWorldExample: mod.exampleEn,
-    });
-
-    items.push({
-      id: `hw_mcq_${idx + 1}`,
-      type: 'mcq',
-      subTopic: mod.title,
-      question: mod.quizQuestion,
-      options: mod.quizOptions,
-      answer: mod.quizAnswer,
-      explanation: mod.quizExplanation,
-    });
-
-    items.push({
-      id: `hw_blank_${idx + 1}`,
-      type: 'fill_blank',
-      subTopic: mod.title,
-      question: mod.blankPrompt,
-      answer: mod.blankAnswer,
-      explanation: mod.blankExplanation,
-    });
-
-    items.push({
-      id: `hw_qa_${idx + 1}`,
-      type: 'short_qa',
-      subTopic: mod.title,
-      question: mod.shortQuestion,
-      answer: mod.shortAnswer,
-      explanation: `Review "${mod.title}" from the classroom chalkboard summary.`,
+  // 1. Primary source: Gemini Google-researched Home Assignment items (distinct from video checks)
+  (researched?.homeAssignmentItems || []).forEach((item, idx) => {
+    pushUniqueHwItem({
+      ...item,
+      id: item.id || `hw_ai_${idx + 1}`,
     });
   });
 
-  // Add Revision Bridge question if chained from a previous video chapter
+  // 2. Include alternate question bank items only if fewer than 24 questions so far
+  if (items.length < 24) {
+    extras.altQuestions.forEach((alt, idx) => {
+      if (items.length >= 24) return;
+      const subTitle = modules[idx % modules.length]?.title || mainTopic;
+      pushUniqueHwItem({
+        id: `hw_alt_mcq_${idx + 1}`,
+        type: 'mcq',
+        subTopic: subTitle,
+        question: alt.mcqQuestion,
+        options: alt.mcqOptions,
+        answer: alt.mcqAnswer,
+        explanation: alt.mcqExplanation,
+      });
+      if (items.length < 24) {
+        pushUniqueHwItem({
+          id: `hw_alt_blank_${idx + 1}`,
+          type: 'fill_blank',
+          subTopic: subTitle,
+          question: alt.blankPrompt,
+          answer: alt.blankAnswer,
+          explanation: alt.blankExplanation,
+        });
+      }
+      if (items.length < 24) {
+        pushUniqueHwItem({
+          id: `hw_alt_qa_${idx + 1}`,
+          type: 'short_qa',
+          subTopic: subTitle,
+          question: alt.shortQuestion,
+          answer: alt.shortAnswer,
+          explanation: `Review "${subTitle}" inside "${mainTopic}".`,
+        });
+      }
+    });
+  }
+
+  // 3. Include module short Q&As and non-video module checks if still below 24
+  if (items.length < 24) {
+    modules.forEach((mod, idx) => {
+      if (items.length >= 24) return;
+      pushUniqueHwItem({
+        id: `hw_mod_qa_${idx + 1}`,
+        type: 'short_qa',
+        subTopic: mod.title,
+        question: mod.shortQuestion,
+        answer: mod.shortAnswer,
+        explanation: `Review "${mod.title}" from the classroom summary.`,
+      });
+      if (items.length < 24) {
+        pushUniqueHwItem({
+          id: `hw_mod_mcq_${idx + 1}`,
+          type: 'mcq',
+          subTopic: mod.title,
+          question: mod.quizQuestion,
+          options: mod.quizOptions,
+          answer: mod.quizAnswer,
+          explanation: mod.quizExplanation,
+        });
+      }
+      if (items.length < 24) {
+        pushUniqueHwItem({
+          id: `hw_mod_blank_${idx + 1}`,
+          type: 'fill_blank',
+          subTopic: mod.title,
+          question: mod.blankPrompt,
+          answer: mod.blankAnswer,
+          explanation: mod.blankExplanation,
+        });
+      }
+    });
+  }
+
+  // 4. Add Revision Bridge question if chained from a previous chapter
   if (params.previousLesson?.topic) {
-    items.push({
+    pushUniqueHwItem({
       id: `hw_rev_${Date.now().toString().slice(-4)}`,
       type: 'short_qa',
       subTopic: `Revision Link: ${params.previousLesson.topic}`,
@@ -1216,40 +1400,118 @@ export function generateChapterHomeworkPack(params: {
     });
   }
 
-  // Build Study & Practice Deck items (SAME chapter concepts, DIFFERENT Quiz, Fill-in-the-Blanks, Q&A + Vocabulary + Activity!)
-  const extras = buildStudyExtras(mainTopic, modules, params.ageGroup);
+  // 5. Guarantee strictly 20 to 40 distinct questions (top up to 24 if fewer than 24)
+  const targetMinCount = 24;
+  let round = 0;
+  while (items.length < targetMinCount && round < 20) {
+    const mod = modules[round % modules.length];
+    const subName = studyConceptNotes[round % studyConceptNotes.length]?.subTopic || mod.title;
+    const vocab = vocabList[round % Math.max(1, vocabList.length)];
+    const patternIndex = round % 4;
+
+    if (patternIndex === 0) {
+      pushUniqueHwItem({
+        id: `hw_ext_mcq_${round + 1}`,
+        type: 'mcq',
+        subTopic: subName,
+        question: `Practice Check #${items.length + 1}: When studying "${subName}" in "${mainTopic}", what best explains why ${vocab?.term || subName} matters?`,
+        options: [
+          vocab?.meaning || `It explains the core working principle behind ${subName}.`,
+          'It only appears when the chapter is skipped.',
+          'It has no effect on everyday observations.',
+          'It replaces all other sub-topics completely.',
+        ],
+        answer: vocab?.meaning || `It explains the core working principle behind ${subName}.`,
+        explanation: `Understanding "${vocab?.term || subName}" clarifies how "${mainTopic}" behaves in real situations.`,
+      });
+    } else if (patternIndex === 1) {
+      const termAnswer = vocab?.term || subName;
+      pushUniqueHwItem({
+        id: `hw_ext_blank_${round + 1}`,
+        type: 'fill_blank',
+        subTopic: subName,
+        question: `Home Practice #${items.length + 1}: In "${mainTopic}", "${vocab?.meaning || `a core mechanism of ${subName}`}" describes the key term _____.`,
+        answer: termAnswer,
+        explanation: `"${termAnswer}" is an essential vocabulary concept for mastering ${subName}.`,
+      });
+    } else if (patternIndex === 2) {
+      const note = studyConceptNotes[round % studyConceptNotes.length];
+      pushUniqueHwItem({
+        id: `hw_ext_qa_${round + 1}`,
+        type: 'short_qa',
+        subTopic: subName,
+        question: `Application Q#${items.length + 1}: Explain in your own words how "${subName}" demonstrates "${mainTopic}" in an everyday scene.`,
+        answer: note?.realWorldExample || `${subName} can be observed whenever "${mainTopic}" produces a visible step-by-step outcome in daily life.`,
+        explanation: `Connecting "${subName}" to real-life observation reinforces long-term recall.`,
+      });
+    } else {
+      const nextSub = effectiveSubs[(round + 1) % effectiveSubs.length] || mainTopic;
+      pushUniqueHwItem({
+        id: `hw_ext_link_${round + 1}`,
+        type: 'short_qa',
+        subTopic: subName,
+        question: `Synthesis Q#${items.length + 1}: Compare how "${subName}" works alongside "${nextSub}" within "${mainTopic}".`,
+        answer:
+          subName === nextSub
+            ? `"${subName}" serves as a foundational pillar of "${mainTopic}" supporting both theory and practical use.`
+            : `"${subName}" establishes key principles that directly reinforce "${nextSub}" across "${mainTopic}".`,
+        explanation: `Comparing sub-topics builds complete chapter mastery for exams.`,
+      });
+    }
+    round += 1;
+  }
+
+  const finalHomeworkItems = items.slice(0, 40);
+
+  // Build Study & Practice Deck items (SAME chapter concepts, DIFFERENT from video checks)
   const studyPracticeItems: HomeworkQuestionItem[] = [];
-  modules.forEach((mod, idx) => {
-    const alt = extras.altQuestions[idx % extras.altQuestions.length];
-    studyPracticeItems.push({
-      id: `study_mcq_${idx + 1}`,
-      type: 'mcq',
-      subTopic: mod.title,
-      question: alt.mcqQuestion,
-      options: alt.mcqOptions,
-      answer: alt.mcqAnswer,
-      explanation: alt.mcqExplanation,
-    });
-    studyPracticeItems.push({
-      id: `study_blank_${idx + 1}`,
-      type: 'fill_blank',
-      subTopic: mod.title,
-      question: alt.blankPrompt,
-      answer: alt.blankAnswer,
-      explanation: alt.blankExplanation,
-    });
-    studyPracticeItems.push({
-      id: `study_qa_${idx + 1}`,
-      type: 'short_qa',
-      subTopic: mod.title,
-      question: alt.shortQuestion,
-      answer: alt.shortAnswer,
-      explanation: `Study Deck Challenge based on "${mod.title}" in "${mainTopic}".`,
-    });
+  const seenStudyKeys = new Set<string>();
+  const pushStudyItem = (candidate: HomeworkQuestionItem) => {
+    const fp = normalizeQuestionFingerprint(candidate.question);
+    if (!fp || seenStudyKeys.has(fp) || isAskedInVideo(candidate.question)) return;
+    seenStudyKeys.add(fp);
+    studyPracticeItems.push(candidate);
+  };
+
+  (researched?.studyPracticeItems || []).forEach((item, idx) => {
+    pushStudyItem({ ...item, id: item.id || `study_ai_${idx + 1}` });
   });
 
+  if (studyPracticeItems.length < 3) {
+    modules.forEach((mod, idx) => {
+      const alt = extras.altQuestions[idx % extras.altQuestions.length];
+      pushStudyItem({
+        id: `study_mcq_${idx + 1}`,
+        type: 'mcq',
+        subTopic: mod.title,
+        question: alt.mcqQuestion,
+        options: alt.mcqOptions,
+        answer: alt.mcqAnswer,
+        explanation: alt.mcqExplanation,
+      });
+      pushStudyItem({
+        id: `study_blank_${idx + 1}`,
+        type: 'fill_blank',
+        subTopic: mod.title,
+        question: alt.blankPrompt,
+        answer: alt.blankAnswer,
+        explanation: alt.blankExplanation,
+      });
+      pushStudyItem({
+        id: `study_qa_${idx + 1}`,
+        type: 'short_qa',
+        subTopic: mod.title,
+        question: alt.shortQuestion,
+        answer: alt.shortAnswer,
+        explanation: `Study Deck Challenge based on "${mod.title}" in "${mainTopic}".`,
+      });
+    });
+  }
+
   const lessonSummary = [
-    domain?.introSummary || `In "${mainTopic}", ${params.teacherName} and ${params.studentName} explored how core principles work together through visual chalkboard examples.`,
+    researched?.lessonSummary?.trim() ||
+      domain?.introSummary ||
+      `In "${mainTopic}", ${params.teacherName} and ${params.studentName} explored how core principles work together through visual chalkboard examples.`,
     `Sub-Topics Covered: ${effectiveSubs.join(', ')}.`,
     params.previousLesson?.topic
       ? `Revision Continuity: Opened by revising "${params.previousLesson.topic}" before connecting to "${mainTopic}".`
@@ -1272,12 +1534,13 @@ export function generateChapterHomeworkPack(params: {
     ageGroup: params.ageGroup,
     language: params.language,
     lessonSummary,
-    items,
+    items: finalHomeworkItems,
     studyConceptNotes,
-    studyVocabulary: extras.vocabulary,
-    studyFunFact: extras.funFact,
-    studyActivity: extras.activity,
+    studyVocabulary: vocabList,
+    studyFunFact: researched?.funFact || extras.funFact,
+    studyActivity: researched?.activity || extras.activity,
     studyPracticeItems,
+    ...(researched?.sources?.length ? { researchSources: researched.sources } : {}),
     completedForNextDay: false,
     createdAt: now,
     updatedAt: now,

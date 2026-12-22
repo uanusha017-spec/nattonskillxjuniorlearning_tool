@@ -48,7 +48,11 @@ const FONT_BOLD = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
 const FONT_REGULAR = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
 
 fs.mkdirSync(RENDER_ROOT, { recursive: true });
-fs.mkdirSync(DURABLE_STORE_ROOT, { recursive: true });
+try {
+  fs.mkdirSync(DURABLE_STORE_ROOT, { recursive: true });
+} catch {
+  // Restricted environments without writable home dir still use RENDER_ROOT
+}
 
 interface InternalJobRecord {
   state: RenderJobState;

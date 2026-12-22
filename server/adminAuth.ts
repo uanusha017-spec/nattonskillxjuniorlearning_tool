@@ -58,17 +58,22 @@ export function verifyAdminCredentials(username: string, password: string): bool
   const cleanPass = password;
   if (!cleanUser || !cleanPass) return false;
 
-  const envUser = process.env.ADMIN_USERNAME?.trim().toLowerCase();
-  const envPass = process.env.ADMIN_PASSWORD;
+  const rawEnvUser = process.env.ADMIN_USERNAME?.trim().toLowerCase() || '';
+  const rawEnvPass = process.env.ADMIN_PASSWORD?.trim() || '';
+  const hasRealEnvOverride =
+    rawEnvUser.length > 0 &&
+    rawEnvPass.length > 0 &&
+    !rawEnvUser.startsWith('my_') &&
+    !rawEnvPass.startsWith('my_');
 
-  if (envUser && envPass) {
+  if (hasRealEnvOverride) {
     const userOk = safeCompareBuffers(
       crypto.createHash('sha256').update(cleanUser).digest(),
-      crypto.createHash('sha256').update(envUser).digest()
+      crypto.createHash('sha256').update(rawEnvUser).digest()
     );
     const passOk = safeCompareBuffers(
       crypto.createHash('sha256').update(cleanPass).digest(),
-      crypto.createHash('sha256').update(envPass).digest()
+      crypto.createHash('sha256').update(process.env.ADMIN_PASSWORD as string).digest()
     );
     return userOk && passOk;
   }

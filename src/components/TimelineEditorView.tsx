@@ -38,7 +38,7 @@ interface Props {
   onUpdateScene: (sceneIndex: number, patch: Partial<SceneItem>) => void;
   onReorderScenes: (fromIdx: number, toIdx: number) => void;
   onRegenerateSingleScene: (sceneIndex: number) => void;
-  onRenderFullVideo: () => void;
+  onRenderFullVideo: () => Promise<RenderJobState | null | void> | void;
   onOpenHomeworkBank?: () => void;
   isRegeneratingScene: number | null;
 }
@@ -120,6 +120,26 @@ export const TimelineEditorView: React.FC<Props> = ({
                   Sub-Topics: {project.subTopics.join(' · ')}
                 </span>
               )}
+              {project.researchSources && project.researchSources.length > 0 && (
+                <div className="w-full flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px] font-bold text-[#071B4D]">Web Sources:</span>
+                  {project.researchSources
+                    .filter((src) => /^https?:\/\//i.test(src.url))
+                    .slice(0, 5)
+                    .map((src, sIdx) => (
+                      <a
+                        key={`${src.url}-${sIdx}`}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] px-2 py-0.5 rounded bg-white border border-[#25B9E6]/50 text-[#071B4D] hover:border-[#25B9E6] truncate max-w-[220px]"
+                        title={src.url}
+                      >
+                        {src.title || src.url.replace(/^https?:\/\/(www\.)?/, '')}
+                      </a>
+                    ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -157,6 +177,7 @@ export const TimelineEditorView: React.FC<Props> = ({
             selectedThumbnailUrl={selectedThumbUrl}
             activeSceneIndex={activeSceneIndex}
             onSelectScene={onSelectScene}
+            onPrepareMp4={onRenderFullVideo}
           />
 
           {/* Automatic 3 Thumbnails (Embedded onto MP4 Cover & Frame 0 for Sharing) */}
