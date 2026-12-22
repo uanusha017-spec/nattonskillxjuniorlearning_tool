@@ -283,17 +283,36 @@ export default function App() {
     username: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const res = await fetch('/api/admin/login', {
+    const attemptLogin = async (): Promise<Response> =>
+      fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const contentType = res.headers.get('content-type') || '';
+
+    try {
+      let res = await attemptLogin();
+      let contentType = res.headers.get('content-type') || '';
+
+      // Retry briefly if dev/preview backend is restarting or cold-starting
+      for (let retry = 0; retry < 2; retry++) {
+        const isTransient =
+          !contentType.includes('application/json') &&
+          (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504);
+        if (!isTransient) break;
+        await new Promise((resolve) => setTimeout(resolve, 750 * (retry + 1)));
+        res = await attemptLogin();
+        contentType = res.headers.get('content-type') || '';
+      }
+
       if (!contentType.includes('application/json')) {
+        const isStaticSharedHost =
+          typeof window !== 'undefined' && window.location.hostname.startsWith('ais-pre-');
         return {
           ok: false,
-          error: `Admin login service is unavailable on this host (HTTP ${res.status}). Wait a moment if the server is restarting, or use Verified Google Admin below.`,
+          error: isStaticSharedHost
+            ? `Shared static preview host does not run the server login API (HTTP ${res.status}). Click "Unlock with Verified Google Admin" below or use your Development App URL.`
+            : `Admin login service is unavailable on this host (HTTP ${res.status}). Wait a moment if the server is restarting, or use Verified Google Admin below.`,
         };
       }
       const data = (await res.json().catch(() => ({}))) as {
@@ -321,10 +340,20 @@ export default function App() {
     try {
       let current = user;
       if (!current) {
+        try {
+          sessionStorage.setItem('natton_admin_redirect_unlock', '1');
+        } catch {
+          // Ignore storage restrictions
+        }
         current = await signInWithGoogle();
       }
       if (!current) {
         return { ok: false, error: 'Redirecting to Google Sign-In...' };
+      }
+      try {
+        sessionStorage.removeItem('natton_admin_redirect_unlock');
+      } catch {
+        // Ignore storage restrictions
       }
       const matchesAdmin = Boolean(
         current.emailVerified &&
@@ -340,6 +369,11 @@ export default function App() {
       setStudioMessage('Unlocked Admin Panel via verified Google Admin account.');
       return { ok: true };
     } catch (err) {
+      try {
+        sessionStorage.removeItem('natton_admin_redirect_unlock');
+      } catch {
+        // Ignore storage restrictions
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : 'Unable to verify Google Admin account.',
@@ -773,6 +807,23 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
+        try {
+          const pendingRedirectUnlock =
+            sessionStorage.getItem('natton_admin_redirect_unlock') === '1';
+          if (pendingRedirectUnlock) {
+            sessionStorage.removeItem('natton_admin_redirect_unlock');
+            if (
+              nextUser.emailVerified &&
+              nextUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+            ) {
+              setAdminGoogleUnlocked(true);
+              setActiveTab('admin');
+              setStudioMessage('Unlocked Admin Panel via verified Google Admin account.');
+            }
+          }
+        } catch {
+          // Ignore storage restrictions
+        }
         try {
           const [remoteChars, remoteProjectsRaw, remoteCourses, remoteHomeworkPacks, localProjects, localJobs] = await Promise.all([
             fetchUserCharacters(nextUser.uid),

@@ -409,9 +409,36 @@ export const AdminAndEnginesView: React.FC<Props> = ({
 
           <div className="p-6 space-y-4">
             {loginError && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{loginError}</span>
+                </div>
+                {onAdminGoogleUnlock &&
+                  (/404|unavailable|static preview/i.test(loginError) || isAdminUser) && (
+                    <button
+                      type="button"
+                      disabled={loginBusy}
+                      onClick={async () => {
+                        setLoginError('');
+                        setLoginBusy(true);
+                        try {
+                          const res = await onAdminGoogleUnlock();
+                          if (!res.ok) {
+                            setLoginError(res.error || 'Unable to verify Google Admin account.');
+                          }
+                        } finally {
+                          setLoginBusy(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold rounded-md bg-[#071B4D] text-white hover:bg-[#0B245C] disabled:opacity-60 transition-colors"
+                    >
+                      <Shield className="w-3.5 h-3.5 text-[#25B9E6]" />
+                      {isAdminUser && userEmail
+                        ? `Unlock Instantly as ${userEmail}`
+                        : 'Unlock with Verified Google Admin Now'}
+                    </button>
+                  )}
               </div>
             )}
 
@@ -497,11 +524,15 @@ export const AdminAndEnginesView: React.FC<Props> = ({
                       setLoginBusy(false);
                     }
                   }}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-[#071B4D] hover:bg-slate-100 disabled:opacity-60 transition-colors"
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs rounded-lg border disabled:opacity-60 transition-colors ${
+                    isAdminUser && userEmail
+                      ? 'border-[#25B9E6] bg-[#F5FAFD] text-[#071B4D] font-bold hover:bg-[#25B9E6]/15'
+                      : 'border-slate-200 bg-slate-50 text-[#071B4D] font-semibold hover:bg-slate-100'
+                  }`}
                 >
                   <Shield className="w-4 h-4 text-[#25B9E6]" />
                   {isAdminUser && userEmail
-                    ? `Unlock with Verified Admin (${userEmail})`
+                    ? `Unlock Instantly with Verified Admin (${userEmail})`
                     : 'Unlock with Verified Google Admin'}
                 </button>
               </div>
